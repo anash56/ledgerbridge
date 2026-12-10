@@ -1,0 +1,272 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum OrganizationStatus {
+  ACTIVE
+  SUSPENDED
+  ARCHIVED
+}
+
+enum UserRole {
+  PLATFORM_ADMIN
+  CUSTOMER_ADMIN
+  TEAM_MEMBER
+}
+
+enum UserStatus {
+  ACTIVE
+  INVITED
+  DISABLED
+}
+
+enum OrderStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  INVOICED
+  CANCELLED
+}
+
+enum InvoiceStatus {
+  DRAFT
+  APPROVED
+  VOID
+}
+
+enum PaymentMode {
+  UPI
+  NEFT
+  CHEQUE
+  CASH
+}
+
+enum NotificationStatus {
+  PENDING
+  SIMULATED
+  SENT
+  FAILED
+}
+
+model Organization {
+  id          String             @id @default(uuid()) @db.Uuid
+  name        String             @db.VarChar(160)
+  slug        String             @unique @db.VarChar(80)
+  status      OrganizationStatus @default(ACTIVE)
+  createdAt   DateTime           @default(now()) @map("created_at")
+  updatedAt   DateTime           @updatedAt @map("updated_at")
+
+  users         User[]
+  orders        Order[]
+  invoices      Invoice[]
+  payments      Payment[]
+  notifications Notification[]
+  auditLogs     AuditLog[]
+
+  @@index([status])
+  @@map("organizations")
+}
+
+model User {
+  id             String     @id @default(uuid()) @db.Uuid
+  organizationId String?    @map("organization_id") @db.Uuid
+  name           String     @db.VarChar(120)
+  email          String     @unique @db.VarChar(254)
+  passwordHash   String     @map("password_hash") @db.VarChar(255)
+  role           UserRole
+  status         UserStatus @default(ACTIVE)
+  lastLoginAt    DateTime?  @map("last_login_at")
+  createdAt      DateTime   @default(now()) @map("created_at")
+  updatedAt      DateTime   @updatedAt @map("updated_at")
+
+  organization    Organization?   @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  permissions      UserPermission[] @relation("PermissionRecipient")
+  permissionGrants UserPermission[] @relation("PermissionGrantor")
+  createdOrders   Order[]         @relation("OrderCreator")
+  approvedOrders  Order[]         @relation("OrderApprover")
+  createdInvoices Invoice[]      @relation("InvoiceCreator")
+  approvedInvoices Invoice[]     @relation("InvoiceApprover")
+  recordedPayments Payment[]
+  auditLogs       AuditLog[]
+
+  @@index([organizationId, role, status])
+  @@index([organizationId, createdAt])
+  @@map("users")
+}
+
+model Permission {
+  id          String           @id @default(uuid()) @db.Uuid
+  code        String           @unique @db.VarChar(80)
+  description String           @db.VarChar(240)
+  createdAt   DateTime         @default(now()) @map("created_at")
+  users       UserPermission[]
+
+  @@map("permissions")
+}
+
+model UserPermission {
+  userId      String   @map("user_id") @db.Uuid
+  permissionId String  @map("permission_id") @db.Uuid
+  grantedById String   @map("granted_by_id") @db.Uuid
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  user       User       @relation("PermissionRecipient", fields: [userId], references: [id], onDelete: Cascade)
+  permission Permission @relation(fields: [permissionId], references: [id], onDelete: Restrict)
+  grantedBy  User       @relation("PermissionGrantor", fields: [grantedById], references: [id], onDelete: Restrict)
+
+  @@id([userId, permissionId])
+  @@index([permissionId])
+  @@index([grantedById])
+  @@map("user_permissions")
+}
+
+model Order {
+  id             String      @id @default(uuid()) @db.Uuid
+  organizationId String      @map("organization_id") @db.Uuid
+  orderNumber    String      @map("order_number") @db.VarChar(40)
+  status         OrderStatus @default(PENDING)
+  currency       String      @default("INR") @db.Char(3)
+  subtotal       Decimal     @db.Decimal(14, 2)
+  taxAmount      Decimal     @default(0) @map("tax_amount") @db.Decimal(14, 2)
+  totalAmount    Decimal     @map("total_amount") @db.Decimal(14, 2)
+  notes          String?     @db.VarChar(1000)
+  createdById    String      @map("created_by_id") @db.Uuid
+  approvedById   String?     @map("approved_by_id") @db.Uuid
+  approvedAt     DateTime?   @map("approved_at")
+  createdAt      DateTime    @default(now()) @map("created_at")
+  updatedAt      DateTime    @updatedAt @map("updated_at")
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  createdBy    User         @relation("OrderCreator", fields: [createdById], references: [id], onDelete: Restrict)
+  approvedBy   User?        @relation("OrderApprover", fields: [approvedById], references: [id], onDelete: Restrict)
+  items        OrderItem[]
+  invoice      Invoice?
+
+  @@unique([organizationId, orderNumber])
+  @@index([organizationId, status, createdAt])
+  @@index([organizationId, createdById, createdAt])
+  @@map("orders")
+}
+
+model OrderItem {
+  id          String  @id @default(uuid()) @db.Uuid
+  orderId     String  @map("order_id") @db.Uuid
+  description String  @db.VarChar(240)
+  quantity    Decimal @db.Decimal(12, 3)
+  unitPrice   Decimal @map("unit_price") @db.Decimal(14, 2)
+  lineTotal   Decimal @map("line_total") @db.Decimal(14, 2)
+
+  order Order @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  @@index([orderId])
+  @@map("order_items")
+}
+
+model Invoice {
+  id             String        @id @default(uuid()) @db.Uuid
+  organizationId String        @map("organization_id") @db.Uuid
+  orderId        String        @unique @map("order_id") @db.Uuid
+  invoiceNumber  String        @map("invoice_number") @db.VarChar(40)
+  status         InvoiceStatus @default(DRAFT)
+  currency       String        @default("INR") @db.Char(3)
+  subtotal       Decimal       @db.Decimal(14, 2)
+  taxAmount      Decimal       @default(0) @map("tax_amount") @db.Decimal(14, 2)
+  totalAmount    Decimal       @map("total_amount") @db.Decimal(14, 2)
+  dueDate        DateTime?     @map("due_date") @db.Date
+  createdById    String        @map("created_by_id") @db.Uuid
+  approvedById   String?       @map("approved_by_id") @db.Uuid
+  approvedAt     DateTime?     @map("approved_at")
+  createdAt      DateTime      @default(now()) @map("created_at")
+  updatedAt      DateTime      @updatedAt @map("updated_at")
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  order        Order        @relation(fields: [orderId], references: [id], onDelete: Restrict)
+  createdBy    User         @relation("InvoiceCreator", fields: [createdById], references: [id], onDelete: Restrict)
+  approvedBy   User?        @relation("InvoiceApprover", fields: [approvedById], references: [id], onDelete: Restrict)
+  items        InvoiceItem[]
+  payments     Payment[]
+
+  @@unique([organizationId, invoiceNumber])
+  @@index([organizationId, status, createdAt])
+  @@map("invoices")
+}
+
+model InvoiceItem {
+  id          String  @id @default(uuid()) @db.Uuid
+  invoiceId   String  @map("invoice_id") @db.Uuid
+  description String  @db.VarChar(240)
+  quantity    Decimal @db.Decimal(12, 3)
+  unitPrice   Decimal @map("unit_price") @db.Decimal(14, 2)
+  lineTotal   Decimal @map("line_total") @db.Decimal(14, 2)
+
+  invoice Invoice @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+
+  @@index([invoiceId])
+  @@map("invoice_items")
+}
+
+model Payment {
+  id             String      @id @default(uuid()) @db.Uuid
+  organizationId String      @map("organization_id") @db.Uuid
+  invoiceId      String      @map("invoice_id") @db.Uuid
+  mode           PaymentMode
+  reference      String?     @db.VarChar(120)
+  amount         Decimal     @db.Decimal(14, 2)
+  paidAt         DateTime    @map("paid_at")
+  recordedById   String      @map("recorded_by_id") @db.Uuid
+  notes          String?     @db.VarChar(500)
+  createdAt      DateTime    @default(now()) @map("created_at")
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  invoice      Invoice      @relation(fields: [invoiceId], references: [id], onDelete: Restrict)
+  recordedBy   User         @relation(fields: [recordedById], references: [id], onDelete: Restrict)
+
+  @@unique([organizationId, reference])
+  @@index([organizationId, paidAt])
+  @@index([organizationId, invoiceId, paidAt])
+  @@map("payments")
+}
+
+model Notification {
+  id             String             @id @default(uuid()) @db.Uuid
+  organizationId String             @map("organization_id") @db.Uuid
+  eventType      String             @map("event_type") @db.VarChar(80)
+  recipient      String             @db.VarChar(254)
+  message        String             @db.VarChar(2000)
+  provider       String             @default("SIMULATOR") @db.VarChar(40)
+  status         NotificationStatus @default(PENDING)
+  providerMessageId String?         @map("provider_message_id") @db.VarChar(160)
+  errorMessage   String?             @map("error_message") @db.VarChar(1000)
+  createdAt      DateTime           @default(now()) @map("created_at")
+  updatedAt      DateTime           @updatedAt @map("updated_at")
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+
+  @@index([organizationId, status, createdAt])
+  @@map("notifications")
+}
+
+model AuditLog {
+  id             String   @id @default(uuid()) @db.Uuid
+  organizationId String?  @map("organization_id") @db.Uuid
+  actorId        String?  @map("actor_id") @db.Uuid
+  action         String   @db.VarChar(100)
+  entityType     String   @map("entity_type") @db.VarChar(80)
+  entityId       String?  @map("entity_id") @db.VarChar(80)
+  metadata       Json?
+  ipAddress      String?  @map("ip_address") @db.VarChar(64)
+  createdAt      DateTime @default(now()) @map("created_at")
+
+  organization Organization? @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  actor        User?         @relation(fields: [actorId], references: [id], onDelete: Restrict)
+
+  @@index([organizationId, createdAt])
+  @@index([actorId, createdAt])
+  @@index([entityType, entityId])
+  @@map("audit_logs")
+}

@@ -9,7 +9,7 @@ services:
       POSTGRES_PASSWORD: ledgerbridge_dev
       POSTGRES_DB: ledgerbridge
     ports:
-      - "5432:5432"
+      - "5433:5432"
     volumes:
       - ledgerbridge_pgdata:/var/lib/postgresql/data
     healthcheck:
