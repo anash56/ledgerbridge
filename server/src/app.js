@@ -8,12 +8,15 @@ const { loadAuthConfig } = require('./config/auth');
 const { createTokenService } = require('./services/token.service');
 const { createAuthService } = require('./services/auth.service');
 const { createAuthRouter } = require('./routes/auth.routes');
+const { createTeamRouter } = require('./routes/team.routes');
+const { createTeamService } = require('./services/team.service');
 const { errorHandler } = require('./middlewares/error-handler');
 
 function createApp({ prisma = getPrismaClient(), authConfig = loadAuthConfig() } = {}) {
   const app = express();
   const tokenService = createTokenService({ config: authConfig });
   const authService = createAuthService({ prisma, tokenService });
+  const teamService = createTeamService({ prisma });
 
   app.disable('x-powered-by');
   app.use(cors({ origin: authConfig.FRONTEND_ORIGIN, credentials: true }));
@@ -22,6 +25,7 @@ function createApp({ prisma = getPrismaClient(), authConfig = loadAuthConfig() }
 
   app.get('/api/health', (_req, res) => res.status(200).json({ success: true, data: { status: 'ok' } }));
   app.use('/api/auth', createAuthRouter({ authService, authConfig }));
+  app.use('/api/team', createTeamRouter({ authService, teamService }));
   app.use((_req, res) => res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Resource not found.' } }));
   app.use(errorHandler);
 
