@@ -12,6 +12,8 @@ const { createTeamRouter } = require('./routes/team.routes');
 const { createTeamService } = require('./services/team.service');
 const { createOrderRouter } = require('./routes/order.routes');
 const { createOrderService } = require('./services/order.service');
+const { createInvoiceRouter } = require('./routes/invoice.routes');
+const { createInvoiceService } = require('./services/invoice.service');
 const { errorHandler } = require('./middlewares/error-handler');
 
 function createApp({ prisma = getPrismaClient(), authConfig = loadAuthConfig() } = {}) {
@@ -20,6 +22,7 @@ function createApp({ prisma = getPrismaClient(), authConfig = loadAuthConfig() }
   const authService = createAuthService({ prisma, tokenService });
   const teamService = createTeamService({ prisma });
   const orderService = createOrderService({ prisma });
+  const invoiceService = createInvoiceService({ prisma });
 
   app.disable('x-powered-by');
   app.use(cors({ origin: authConfig.FRONTEND_ORIGIN, credentials: true }));
@@ -30,6 +33,7 @@ function createApp({ prisma = getPrismaClient(), authConfig = loadAuthConfig() }
   app.use('/api/auth', createAuthRouter({ authService, authConfig }));
   app.use('/api/team', createTeamRouter({ authService, teamService }));
   app.use('/api/orders', createOrderRouter({ authService, orderService }));
+  app.use('/api/invoices', createInvoiceRouter({ authService, invoiceService }));
   app.use((_req, res) => res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Resource not found.' } }));
   app.use(errorHandler);
 
