@@ -1,0 +1,31 @@
+require('dotenv').config();
+
+const express = require('express');
+const cookieParser = require('cookie-parser');
+const cors = require('cors');
+const { getPrismaClient } = require('./database/prisma');
+const { loadAuthConfig } = require('./config/auth');
+const { createTokenService } = require('./services/token.service');
+const { createAuthService } = require('./services/auth.service');
+const { createAuthRouter } = require('./routes/auth.routes');
+const { errorHandler } = require('./middlewares/error-handler');
+
+function createApp({ prisma = getPrismaClient(), authConfig = loadAuthConfig() } = {}) {
+  const app = express();
+  const tokenService = createTokenService({ config: authConfig });
+  const authService = createAuthService({ prisma, tokenService });
+
+  app.disable('x-powered-by');
+  app.use(cors({ origin: authConfig.FRONTEND_ORIGIN, credentials: true }));
+  app.use(express.json({ limit: '20kb' }));
+  app.use(cookieParser());
+
+  app.get('/api/health', (_req, res) => res.status(200).json({ success: true, data: { status: 'ok' } }));
+  app.use('/api/auth', createAuthRouter({ authService, authConfig }));
+  app.use((_req, res) => res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Resource not found.' } }));
+  app.use(errorHandler);
+
+  return app;
+}
+
+module.exports = { createApp };
