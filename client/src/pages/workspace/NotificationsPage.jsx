@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
-import { Bell, RefreshCw, RotateCcw, Send, Eye } from 'lucide-react'
+import { Bell, RefreshCw, RotateCcw, Send, Eye, Settings2 } from 'lucide-react'
 import Modal from '../../components/Modal'
 import OrganizationFilter from '../../components/OrganizationFilter'
 import { EmptyState, ErrorState, PageHeading, StatusPill, formatDate } from '../../components/DataState'
@@ -17,6 +17,9 @@ export default function NotificationsPage() {
   const [notifications, setNotifications] = useState([])
   const [pagination, setPagination] = useState({ page: 1, pages: 1, total: 0, limit: 20 })
   const [capabilities, setCapabilities] = useState(null)
+  const [organization, setOrganization] = useState(null)
+  const [phoneNumber, setPhoneNumber] = useState('')
+  const [savingRecipient, setSavingRecipient] = useState(false)
   const [organizationId, setOrganizationId] = useState('')
   const [status, setStatus] = useState('')
   const [eventType, setEventType] = useState('')
@@ -29,13 +32,29 @@ export default function NotificationsPage() {
   const [testMessage, setTestMessage] = useState('LedgerBridge simulator test notification.')
   const [sendingTest, setSendingTest] = useState(false)
 
+  const loadSettings = useCallback(async () => {
+    if (!isCustomerAdmin) return
+    try {
+      const response = await api.get('/notifications/recipient')
+      const next = response.data?.data?.organization || null
+      setOrganization(next)
+      setPhoneNumber(next?.whatsappPhoneNumber || '')
+    } catch (requestError) { setError(getApiError(requestError)) }
+  }, [isCustomerAdmin])
+
   useEffect(() => {
     let active = true
-    api.get('/notifications/capabilities')
-      .then((response) => { if (active) setCapabilities(response.data?.data || null) })
+    Promise.all([api.get('/notifications/capabilities'), isCustomerAdmin ? api.get('/notifications/recipient') : Promise.resolve(null)])
+      .then(([capabilityResponse, recipientResponse]) => {
+        if (!active) return
+        setCapabilities(capabilityResponse.data?.data || null)
+        const next = recipientResponse?.data?.data?.organization || null
+        setOrganization(next)
+        setPhoneNumber(next?.whatsappPhoneNumber || '')
+      })
       .catch((requestError) => { if (active) setError(getApiError(requestError)) })
     return () => { active = false }
-  }, [])
+  }, [isCustomerAdmin])
 
   const load = useCallback(async () => {
     setLoading(true)
@@ -82,16 +101,31 @@ export default function NotificationsPage() {
     event.preventDefault()
     setSendingTest(true)
     setError('')
-    try {
-      await api.post('/notifications/simulator/test', { message: testMessage })
-      await load()
-    } catch (requestError) { setError(getApiError(requestError)) }
+    try { await api.post('/notifications/simulator/test', { message: testMessage }); await load() }
+    catch (requestError) { setError(getApiError(requestError)) }
     finally { setSendingTest(false) }
+  }
+
+  async function saveRecipient(event) {
+    event.preventDefault()
+    setSavingRecipient(true)
+    setError('')
+    try {
+      const response = await api.put('/notifications/recipient', { phoneNumber: phoneNumber.trim() })
+      setOrganization(response.data?.data?.organization || organization)
+      await loadSettings()
+    } catch (requestError) { setError(getApiError(requestError)) }
+    finally { setSavingRecipient(false) }
   }
 
   return <div>
     <PageHeading eyebrow="INSIGHTS · DELIVERY" title="Notifications" description="Review WhatsApp notification attempts, provider delivery states, and failed messages." actions={<button className="button button-secondary" onClick={load} disabled={loading}><RefreshCw size={15}/> Refresh</button>}/>
     {error && <ErrorState message={error} onRetry={load}/>}
+    {isCustomerAdmin && <section className="panel simulator-test-panel">
+      <div><span className="panel-icon"><Settings2 size={17}/></span><div><h2>WhatsApp recipient</h2><p>Configure the organization number that receives order and payment notifications. Use international E.164 format.</p></div></div>
+      <form onSubmit={saveRecipient}><input required pattern="\+[1-9][0-9]{7,14}" title="Use E.164 format, for example +919876543210" maxLength="16" value={phoneNumber} onChange={(event) => setPhoneNumber(event.target.value)} aria-label="WhatsApp recipient number" placeholder="+919876543210"/><button className="button button-primary" disabled={savingRecipient || !phoneNumber.trim()}>{savingRecipient ? 'Saving…' : 'Save recipient'}</button></form>
+      <small>{organization?.whatsappPhoneNumber ? `Configured: ${organization.whatsappPhoneNumber}` : 'No recipient configured yet. Automated messages will be recorded as failed until a number is configured.'}</small>
+    </section>}
     {isCustomerAdmin && capabilities?.simulatorEnabled && <section className="panel simulator-test-panel">
       <div><span className="panel-icon"><Send size={17}/></span><div><h2>Simulator test</h2><p>Send a test event through the configured simulator provider. This does not send a real WhatsApp message.</p></div></div>
       <form onSubmit={sendSimulatorTest}><input required maxLength="1000" value={testMessage} onChange={(event) => setTestMessage(event.target.value)} aria-label="Simulator test message"/><button className="button button-primary" disabled={sendingTest}><Send size={15}/>{sendingTest ? 'Sending…' : 'Send test'}</button></form>
@@ -104,22 +138,22 @@ export default function NotificationsPage() {
         <label className="filter-control"><span>From</span><input className="field-select" type="date" value={from} max={to || undefined} onChange={(event) => { setFrom(event.target.value); setPage(1) }}/></label>
         <label className="filter-control"><span>To</span><input className="field-select" type="date" min={from || undefined} value={to} onChange={(event) => { setTo(event.target.value); setPage(1) }}/></label>
       </div>
-      <div className="notification-list-caption"><span><Bell size={15}/> {pagination.total.toLocaleString('en-IN')} notifications</span><span>Provider: {capabilities?.provider || '—'}</span></div>
+      <div className="notification-list-caption"><span><Bell size={15}/> {pagination.total.toLocaleString('en-IN')} notifications</span><span>Provider: {capabilities?.provider || '—'} · Retry limit: {capabilities?.maxAttempts || '—'}</span></div>
       {loading ? <div className="table-loading">Loading notifications…</div> : notifications.length ? <div className="table-scroll"><table><thead><tr><th>Event</th><th>Organization</th><th>Recipient</th><th>Provider</th><th>Status</th><th>Created</th><th>Attempts</th><th>Actions</th></tr></thead><tbody>{notifications.map((notification) => <tr key={notification.id}>
-        <td><strong>{notification.eventType.replaceAll('_', ' ')}</strong><small>{notification.id.slice(0, 8)}</small></td><td>{notification.organization?.name || notification.organizationId.slice(0, 8)}</td><td>{notification.recipient}</td><td>{notification.provider}</td><td><StatusPill status={notification.status}/></td><td>{formatDate(notification.createdAt)}</td><td>{notification.attemptCount ?? '—'}</td><td><div className="table-actions"><button className="table-action" onClick={() => openDetail(notification)}>View</button>{notification.status === 'FAILED' && <button className="table-action" onClick={() => retry(notification)}><RotateCcw size={12}/> Retry</button>}</div></td>
+        <td><strong>{notification.eventType.replaceAll('_', ' ')}</strong><small>{notification.id.slice(0, 8)}</small></td><td>{notification.organization?.name || notification.organizationId.slice(0, 8)}</td><td>{notification.recipient}</td><td>{notification.provider}</td><td><StatusPill status={notification.status}/></td><td>{formatDate(notification.createdAt)}</td><td>{notification.attemptCount ?? '—'}</td><td><div className="table-actions"><button className="table-action" onClick={() => openDetail(notification)}>View</button>{notification.status === 'FAILED' && notification.attemptCount < (capabilities?.maxAttempts || 3) && <button className="table-action" onClick={() => retry(notification)}><RotateCcw size={12}/> Retry</button>}</div></td>
       </tr>)}</tbody></table></div> : <EmptyState title="No notifications found" description="Notification records will appear here when order and payment events generate them."/>}
       <div className="table-footer org-table-footer"><span>Page {pagination.page} of {Math.max(1, pagination.pages)}</span><div className="table-actions"><button className="table-action" disabled={page <= 1 || loading} onClick={() => setPage((value) => value - 1)}>Previous</button><button className="table-action" disabled={page >= pagination.pages || loading} onClick={() => setPage((value) => value + 1)}>Next</button></div></div>
     </section>
 
     {detail && <Modal title={`Notification · ${detail.eventType}`} onClose={() => setDetail(null)} wide>
       <div className="detail-meta"><StatusPill status={detail.status}/><span>{detail.provider}</span><span>Created {formatDate(detail.createdAt)}</span><span>{detail.attemptCount} attempts</span></div>
-      <div className="notification-detail-grid"><div><span>Recipient</span><strong>{detail.recipient}</strong></div><div><span>Provider message ID</span><strong>{detail.providerMessageId || '—'}</strong></div><div><span>Sent</span><strong>{formatDate(detail.sentAt)}</strong></div><div><span>Delivered</span><strong>{formatDate(detail.deliveredAt)}</strong></div></div>
+      <div className="notification-detail-grid"><div><span>Recipient</span><strong>{detail.recipient}</strong></div><div><span>Provider message ID</span><strong>{detail.providerMessageId || '—'}</strong></div><div><span>Sent</span><strong>{formatDate(detail.sentAt)}</strong></div><div><span>Delivered</span><strong>{formatDate(detail.deliveredAt)}</strong></div><div><span>Read</span><strong>{formatDate(detail.readAt)}</strong></div><div><span>Last updated</span><strong>{formatDate(detail.updatedAt)}</strong></div></div>
       <div className="notification-message"><span>Message</span><p>{detail.message}</p></div>
       {detail.errorMessage && <div className="alert alert-error notification-error"><span>{detail.errorMessage}</span></div>}
       {detail.payload && <details className="payload-details"><summary>Provider payload</summary><pre>{JSON.stringify(detail.payload, null, 2)}</pre></details>}
       <div className="modal-actions">
         <button className="button button-secondary" onClick={() => setDetail(null)}>Close</button>
-        {detail.status === 'FAILED' && <button className="button button-primary" onClick={() => retry(detail)}><RotateCcw size={15}/> Retry delivery</button>}
+        {detail.status === 'FAILED' && detail.attemptCount < (capabilities?.maxAttempts || 3) && <button className="button button-primary" onClick={() => retry(detail)}><RotateCcw size={15}/> Retry delivery</button>}
         {isCustomerAdmin && detail.provider === 'SIMULATOR' && detail.status === 'SIMULATED' && <><button className="button button-secondary" onClick={() => updateSimulatorStatus(detail, 'FAILED')}>Simulate failure</button><button className="button button-primary" onClick={() => updateSimulatorStatus(detail, 'DELIVERED')}>Mark delivered</button></>}
         {isCustomerAdmin && detail.provider === 'SIMULATOR' && detail.status === 'DELIVERED' && <button className="button button-primary" onClick={() => updateSimulatorStatus(detail, 'READ')}><Eye size={15}/> Mark read</button>}
       </div>
