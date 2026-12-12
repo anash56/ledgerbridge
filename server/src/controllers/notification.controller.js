@@ -19,6 +19,10 @@ function createNotificationController({ notificationService }) {
     try { const input = setRecipientSchema.parse(req.body); const organization = await notificationService.setRecipient(req.user, input.phoneNumber); return res.status(200).json({ success: true, data: { organization } }); }
     catch (error) { return next(error); }
   }
+  async function capabilities(req, res, next) {
+    try { const data = await notificationService.getCapabilities(req.user); return res.status(200).json({ success: true, data }); }
+    catch (error) { return next(error); }
+  }
   async function recipient(req, res, next) {
     try { const organization = await notificationService.getRecipient(req.user); return res.status(200).json({ success: true, data: { organization } }); }
     catch (error) { return next(error); }
@@ -35,6 +39,6 @@ function createNotificationController({ notificationService }) {
     try { const id = notificationIdSchema.parse(req.params.notificationId); const input = simulatorStatusSchema.parse(req.body); const notification = await notificationService.updateSimulatorStatus(req.user, id, input.status); return res.status(200).json({ success: true, data: { notification } }); }
     catch (error) { return next(error); }
   }
-  return { list, get, setRecipient, recipient, retry, simulatorTest, simulatorStatus };
+  return { list, get, setRecipient, recipient, capabilities, retry, simulatorTest, simulatorStatus };
 }
 module.exports = { createNotificationController };

@@ -1,6 +1,6 @@
 import { useState } from 'react'
-import { NavLink, Outlet, useNavigate } from 'react-router-dom'
-import { Activity, Bell, Building2, ChevronDown, ChevronLeft, ClipboardList, CreditCard, FileText, LayoutDashboard, LogOut, Menu, PanelLeftClose, Search, Settings, Users, Wallet, X } from 'lucide-react'
+import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
+import { Activity, Bell, Building2, ChevronDown, ClipboardList, CreditCard, FileText, LayoutDashboard, LogOut, Menu, PanelLeftClose, Search, Settings, Users, Wallet, X } from 'lucide-react'
 import Brand from '../components/Brand'
 import { useAuth } from '../context/AuthContext'
 import { getRole, canAccess } from '../utils/access'
@@ -16,7 +16,7 @@ const navigation = [
     { label: 'Team management', path: '/team', icon: Users, roles: ['CUSTOMER_ADMIN'] },
   ] },
   { label: 'INSIGHTS', items: [
-    { label: 'Reports', path: '/reports', icon: Activity, roles: ['CUSTOMER_ADMIN', 'TEAM_MEMBER'], permissions: ['ORDER_VIEW'] },
+    { label: 'Reports', path: '/reports', icon: Activity, roles: ['PLATFORM_ADMIN', 'CUSTOMER_ADMIN', 'TEAM_MEMBER'], permissions: ['ORDER_VIEW'] },
     { label: 'Notifications', path: '/notifications', icon: Bell, roles: ['PLATFORM_ADMIN', 'CUSTOMER_ADMIN'] },
     { label: 'Audit logs', path: '/audit', icon: Activity, roles: ['PLATFORM_ADMIN', 'CUSTOMER_ADMIN'] },
   ] },
@@ -33,7 +33,9 @@ export default function DashboardLayout() {
   const [profileOpen, setProfileOpen] = useState(false)
   const { user, logout } = useAuth()
   const navigate = useNavigate()
+  const location = useLocation()
   const role = getRole(user)
+  const pageTitle = ({ '/dashboard': 'Dashboard', '/organizations': 'Organizations', '/orders': 'Orders', '/invoices': 'Invoices', '/payments': 'Payments', '/reconciliation': 'Reconciliation', '/team': 'Team management', '/reports': 'Reports', '/notifications': 'Notifications', '/audit': 'Audit logs', '/settings': 'Settings' })[location.pathname] || 'Workspace'
   const displayName = user?.name || user?.fullName || user?.email || 'Workspace user'
 
   async function handleLogout() {
@@ -60,8 +62,8 @@ export default function DashboardLayout() {
     <div className="main-column">
       <header className="topbar">
         <button className="icon-button mobile-menu" onClick={() => setMobileOpen(true)} aria-label="Open navigation"><Menu size={21} /></button>
-        <div className="breadcrumbs"><span>Workspace</span><span className="breadcrumb-slash">/</span><strong>Overview</strong></div>
-        <div className="topbar-actions"><div className="topbar-search"><Search size={17}/><span>Search workspace</span><kbd>⌘ K</kbd></div><button className="icon-button notification-button" aria-label="Notifications" onClick={() => navigate('/notifications')}><Bell size={19}/><i/></button><div className="profile-wrap"><button className="profile-trigger" onClick={() => setProfileOpen((value) => !value)}><span className="user-avatar">{initials(user)}</span><span className="profile-copy"><strong>{displayName}</strong><small>{role.replaceAll('_', ' ')}</small></span><ChevronDown size={15}/></button>{profileOpen && <div className="profile-menu"><button onClick={() => { setProfileOpen(false); navigate('/settings') }}><Settings size={16}/> Account settings</button><button onClick={handleLogout}><LogOut size={16}/> Sign out</button></div>}</div></div>
+        <div className="breadcrumbs"><span>Workspace</span><span className="breadcrumb-slash">/</span><strong>{pageTitle}</strong></div>
+        <div className="topbar-actions"><div className="topbar-search"><Search size={17}/><span>Search workspace</span><kbd>⌘ K</kbd></div>{['PLATFORM_ADMIN', 'CUSTOMER_ADMIN'].includes(role) && <button className="icon-button notification-button" aria-label="Notifications" onClick={() => navigate('/notifications')}><Bell size={19}/><i/></button>}<div className="profile-wrap"><button className="profile-trigger" onClick={() => setProfileOpen((value) => !value)}><span className="user-avatar">{initials(user)}</span><span className="profile-copy"><strong>{displayName}</strong><small>{role.replaceAll('_', ' ')}</small></span><ChevronDown size={15}/></button>{profileOpen && <div className="profile-menu"><button onClick={() => { setProfileOpen(false); navigate('/settings') }}><Settings size={16}/> Account settings</button><button onClick={handleLogout}><LogOut size={16}/> Sign out</button></div>}</div></div>
       </header>
       <main className="page-content"><Outlet /></main>
     </div>

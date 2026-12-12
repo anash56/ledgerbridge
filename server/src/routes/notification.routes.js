@@ -5,6 +5,7 @@ function createNotificationRouter({ authService, notificationService }) {
   const router = express.Router();
   router.use(createAuthenticateMiddleware({ authService }));
   const controller = createNotificationController({ notificationService });
+  router.get('/capabilities', controller.capabilities);
   router.get('/recipient', controller.recipient);
   router.put('/recipient', controller.setRecipient);
   router.post('/simulator/test', controller.simulatorTest);

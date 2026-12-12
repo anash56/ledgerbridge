@@ -124,7 +124,39 @@ function createReportingService({ prisma }) {
     return { csv, filename: `ledgerbridge-${organization.id}-transactions.csv` };
   }
 
-  return { getDashboard, searchTransactions, exportTransactions };
+  async function getAnalytics(actor, filters) {
+    const organization = await resolveScope(actor, filters.organizationId);
+    const from = filters.from || new Date(Date.now() - 29 * 24 * 60 * 60 * 1000);
+    const to = filters.to ? new Date(filters.to) : new Date();
+    if (filters.to) to.setUTCHours(23, 59, 59, 999);
+    const organizationId = organization.id;
+
+    const [orderTrend, invoiceTrend, collectionTrend, orderGroups, invoiceGroups, paymentModes] = await Promise.all([
+      prisma.$queryRaw(Prisma.sql`SELECT date_trunc('day', "created_at")::date AS day, COUNT(*)::int AS count, COALESCE(SUM("total_amount"), 0)::text AS value FROM "orders" WHERE "organization_id" = ${organizationId}::uuid AND "created_at" >= ${from} AND "created_at" <= ${to} GROUP BY 1 ORDER BY 1`),
+      prisma.$queryRaw(Prisma.sql`SELECT date_trunc('day', "created_at")::date AS day, COUNT(*)::int AS count, COALESCE(SUM("total_amount"), 0)::text AS value FROM "invoices" WHERE "organization_id" = ${organizationId}::uuid AND "created_at" >= ${from} AND "created_at" <= ${to} GROUP BY 1 ORDER BY 1`),
+      prisma.$queryRaw(Prisma.sql`SELECT date_trunc('day', "paid_at")::date AS day, COUNT(*)::int AS count, COALESCE(SUM("amount"), 0)::text AS value FROM "payments" WHERE "organization_id" = ${organizationId}::uuid AND "paid_at" >= ${from} AND "paid_at" <= ${to} GROUP BY 1 ORDER BY 1`),
+      prisma.order.groupBy({ by: ['status'], where: { organizationId, createdAt: { gte: from, lte: to } }, _count: { _all: true }, _sum: { totalAmount: true } }),
+      prisma.invoice.groupBy({ by: ['status'], where: { organizationId, createdAt: { gte: from, lte: to } }, _count: { _all: true }, _sum: { totalAmount: true } }),
+      prisma.payment.groupBy({ by: ['mode'], where: { organizationId, paidAt: { gte: from, lte: to } }, _count: { _all: true }, _sum: { amount: true } }),
+    ]);
+
+    return {
+      organization,
+      period: { from: from.toISOString(), to: to.toISOString() },
+      trends: {
+        orders: orderTrend.map((row) => ({ date: row.day, count: row.count, value: row.value })),
+        invoices: invoiceTrend.map((row) => ({ date: row.day, count: row.count, value: row.value })),
+        collections: collectionTrend.map((row) => ({ date: row.day, count: row.count, value: row.value })),
+      },
+      distributions: {
+        orders: orderGroups.map((row) => ({ status: row.status, count: row._count._all, value: (row._sum.totalAmount || 0).toString() })),
+        invoices: invoiceGroups.map((row) => ({ status: row.status, count: row._count._all, value: (row._sum.totalAmount || 0).toString() })),
+        paymentModes: paymentModes.map((row) => ({ mode: row.mode, count: row._count._all, value: (row._sum.amount || 0).toString() })),
+      },
+    };
+  }
+
+  return { getDashboard, getAnalytics, searchTransactions, exportTransactions };
 }
 
 module.exports = { createReportingService };

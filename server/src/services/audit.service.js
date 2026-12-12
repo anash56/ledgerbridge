@@ -9,6 +9,17 @@ function createAuditService({ prisma }) {
       where.organizationId = actor.organizationId;
     }
     else if (filters.organizationId) where.organizationId = filters.organizationId;
+    if (filters.q) {
+      where.OR = [
+        { action: { contains: filters.q, mode: 'insensitive' } },
+        { entityType: { contains: filters.q, mode: 'insensitive' } },
+        { entityId: { contains: filters.q, mode: 'insensitive' } },
+        { actor: { name: { contains: filters.q, mode: 'insensitive' } } },
+        { actor: { email: { contains: filters.q, mode: 'insensitive' } } },
+        { organization: { name: { contains: filters.q, mode: 'insensitive' } } },
+        { organization: { slug: { contains: filters.q, mode: 'insensitive' } } },
+      ];
+    }
     if (filters.action) where.action = filters.action;
     if (filters.entityType) where.entityType = filters.entityType;
     if (filters.entityId) where.entityId = filters.entityId;

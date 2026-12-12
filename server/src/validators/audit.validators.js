@@ -1,6 +1,7 @@
 const { z } = require('zod');
 const auditListQuerySchema = z.object({
   organizationId: z.string().uuid().optional(),
+  q: z.string().trim().max(120).optional(),
   action: z.string().trim().min(1).max(100).optional(),
   entityType: z.string().trim().min(1).max(80).optional(),
   entityId: z.string().trim().min(1).max(80).optional(),

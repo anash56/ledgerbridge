@@ -23,6 +23,14 @@ function createReportingController({ reportingService }) {
     } catch (error) { return next(error); }
   }
 
+  async function analytics(req, res, next) {
+    try {
+      const filters = dashboardQuerySchema.parse(req.query);
+      const data = await reportingService.getAnalytics(req.user, filters);
+      return res.status(200).json({ success: true, data });
+    } catch (error) { return next(error); }
+  }
+
   async function search(req, res, next) {
     try {
       const filters = searchQuerySchema.parse(req.query);
@@ -42,7 +50,7 @@ function createReportingController({ reportingService }) {
     } catch (error) { return next(error); }
   }
 
-  return { dashboard, search, exportCsv };
+  return { dashboard, analytics, search, exportCsv };
 }
 
 module.exports = { createReportingController };

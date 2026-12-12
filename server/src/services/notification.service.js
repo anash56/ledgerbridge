@@ -77,7 +77,7 @@ function createNotificationService({ prisma, provider, clock = () => new Date(),
       if (filters.to) { const end = new Date(filters.to); end.setUTCHours(23, 59, 59, 999); where.createdAt.lte = end; }
     }
     const [notifications, total] = await prisma.$transaction([
-      prisma.notification.findMany({ where, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], skip: (filters.page - 1) * filters.limit, take: filters.limit, select: { id: true, organizationId: true, eventType: true, recipient: true, message: true, provider: true, status: true, providerMessageId: true, errorMessage: true, createdAt: true, updatedAt: true } }),
+      prisma.notification.findMany({ where, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], skip: (filters.page - 1) * filters.limit, take: filters.limit, select: { id: true, organizationId: true, eventType: true, recipient: true, message: true, provider: true, status: true, providerMessageId: true, errorMessage: true, attemptCount: true, sentAt: true, deliveredAt: true, readAt: true, createdAt: true, updatedAt: true, organization: { select: { name: true, slug: true } } } }),
       prisma.notification.count({ where }),
     ]);
     return { notifications, pagination: { page: filters.page, limit: filters.limit, total, pages: Math.ceil(total / filters.limit) } };
@@ -151,12 +151,17 @@ function createNotificationService({ prisma, provider, clock = () => new Date(),
     return results;
   }
 
+  async function getCapabilities(actor) {
+    if (!actor || !['PLATFORM_ADMIN', 'CUSTOMER_ADMIN'].includes(actor.role)) throw new HttpError(403, 'You cannot view notification capabilities.', 'FORBIDDEN');
+    return { provider: provider.name, simulatorEnabled: provider.name === 'SIMULATOR', canConfigureRecipient: actor.role === 'CUSTOMER_ADMIN' };
+  }
+
   async function getRecipient(actor) {
     if (!actor || !actor.organizationId || actor.role !== 'CUSTOMER_ADMIN') throw new HttpError(403, 'Only the Customer Admin can view the WhatsApp recipient.', 'FORBIDDEN');
     return prisma.organization.findUnique({ where: { id: actor.organizationId }, select: { id: true, name: true, whatsappPhoneNumber: true } });
   }
 
-  return { notifyOrderCreated, notifyOrderApproved, notifyPaymentRecorded, list, get, setRecipient, retry, simulatorTest, updateSimulatorStatus, applyMetaStatuses, getRecipient };
+  return { notifyOrderCreated, notifyOrderApproved, notifyPaymentRecorded, list, get, setRecipient, retry, simulatorTest, updateSimulatorStatus, applyMetaStatuses, getRecipient, getCapabilities };
 }
 
 module.exports = { createNotificationService };

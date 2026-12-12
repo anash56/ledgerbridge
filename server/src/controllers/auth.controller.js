@@ -1,4 +1,5 @@
 const { loginSchema } = require('../validators/auth.validators');
+const { updateProfileSchema, changePasswordSchema } = require('../validators/account.validators');
 const { REFRESH_COOKIE_NAME, setAuthCookies, clearAuthCookies } = require('../utils/cookies');
 
 function createAuthController({ authService, authConfig }) {
@@ -41,11 +42,27 @@ function createAuthController({ authService, authConfig }) {
     }
   }
 
+  async function updateProfile(req, res, next) {
+    try {
+      const input = updateProfileSchema.parse(req.body);
+      const user = await authService.updateProfile(req.user, input);
+      return res.status(200).json({ success: true, data: { user } });
+    } catch (error) { return next(error); }
+  }
+
+  async function changePassword(req, res, next) {
+    try {
+      const input = changePasswordSchema.parse(req.body);
+      const result = await authService.changePassword({ ...req.user, sessionId: req.auth.sessionId }, input);
+      return res.status(200).json({ success: true, data: result, message: 'Password updated. Other active sessions were revoked.' });
+    } catch (error) { return next(error); }
+  }
+
   function me(req, res) {
     return res.status(200).json({ success: true, data: { user: req.auth.user } });
   }
 
-  return { login, refresh, logout, me };
+  return { login, refresh, logout, me, updateProfile, changePassword };
 }
 
 module.exports = { createAuthController };

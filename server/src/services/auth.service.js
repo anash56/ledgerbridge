@@ -155,7 +155,61 @@ function createAuthService({ prisma, tokenService = createTokenService(), clock 
     }
   }
 
-  return { login, refresh, logout, authenticateAccessToken };
+  async function updateProfile(actor, input) {
+    if (!actor?.id) throw new HttpError(401, 'Authentication required.', 'AUTHENTICATION_REQUIRED');
+    const changed = await prisma.$transaction(async (tx) => {
+      const user = await tx.user.update({ where: { id: actor.id }, data: { name: input.name } });
+      await tx.auditLog.create({
+        data: {
+          organizationId: actor.organizationId || null,
+          actorId: actor.id,
+          action: 'ACCOUNT_PROFILE_UPDATED',
+          entityType: 'USER',
+          entityId: actor.id,
+          metadata: { before: actor.name, after: user.name },
+        },
+      });
+      return user;
+    });
+    const fullUser = await prisma.user.findUnique({
+      where: { id: changed.id },
+      include: { organization: true, permissions: { include: { permission: true } } },
+    });
+    return publicUser(fullUser);
+  }
+
+  async function changePassword(actor, input) {
+    if (!actor?.id) throw new HttpError(401, 'Authentication required.', 'AUTHENTICATION_REQUIRED');
+    const user = await prisma.user.findUnique({ where: { id: actor.id }, select: { id: true, passwordHash: true } });
+    if (!user || !(await bcrypt.compare(input.currentPassword, user.passwordHash))) {
+      throw new HttpError(400, 'Current password is incorrect.', 'CURRENT_PASSWORD_INVALID');
+    }
+    if (input.currentPassword === input.newPassword) {
+      throw new HttpError(400, 'New password must be different from the current password.', 'PASSWORD_UNCHANGED');
+    }
+    const passwordHash = await bcrypt.hash(input.newPassword, 12);
+    const now = clock();
+    await prisma.$transaction(async (tx) => {
+      await tx.user.update({ where: { id: actor.id }, data: { passwordHash } });
+      await tx.authSession.updateMany({
+        where: { userId: actor.id, revokedAt: null, ...(actor.sessionId ? { id: { not: actor.sessionId } } : {}) },
+        data: { revokedAt: now },
+      });
+      await tx.auditLog.create({
+        data: {
+          organizationId: actor.organizationId || null,
+          actorId: actor.id,
+          action: 'ACCOUNT_PASSWORD_CHANGED',
+          entityType: 'USER',
+          entityId: actor.id,
+          metadata: { otherSessionsRevoked: true },
+        },
+      });
+    });
+    return { sessionsRevoked: true };
+  }
+
+  return { login, refresh, logout, authenticateAccessToken, updateProfile, changePassword };
 }
 
 module.exports = { createAuthService };

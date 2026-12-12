@@ -18,6 +18,8 @@ const { createPaymentRouter } = require('./routes/payment.routes');
 const { createPaymentService } = require('./services/payment.service');
 const { createReportingRouter } = require('./routes/reporting.routes');
 const { createReportingService } = require('./services/reporting.service');
+const { createOrganizationService } = require('./services/organization.service');
+const { createOrganizationRouter } = require('./routes/organization.routes');
 const { createWhatsAppProvider } = require('./providers/whatsapp');
 const { createNotificationService } = require('./services/notification.service');
 const { createNotificationRouter } = require('./routes/notification.routes');
@@ -63,6 +65,7 @@ function createApp({ prisma = getPrismaClient(), authConfig = loadAuthConfig(), 
     },
   };
   const reportingService = createReportingService({ prisma });
+  const organizationService = createOrganizationService({ prisma });
   const auditService = createAuditService({ prisma });
 
   app.disable('x-powered-by');
@@ -78,6 +81,7 @@ function createApp({ prisma = getPrismaClient(), authConfig = loadAuthConfig(), 
   app.use('/api/invoices', createInvoiceRouter({ authService, invoiceService }));
   app.use('/api/payments', createPaymentRouter({ authService, paymentService }));
   app.use('/api/reports', createReportingRouter({ authService, reportingService }));
+  app.use('/api/organizations', createOrganizationRouter({ authService, organizationService }));
   app.use('/api/notifications', createNotificationRouter({ authService, notificationService }));
   app.use('/api/audit-logs', createAuditRouter({ authService, auditService }));
   app.use((_req, res) => res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Resource not found.' } }));

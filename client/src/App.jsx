@@ -10,7 +10,10 @@ import PaymentsPage from './pages/workspace/PaymentsPage'
 import ReconciliationPage from './pages/workspace/ReconciliationPage'
 import TeamPage from './pages/workspace/TeamPage'
 import OrganizationsPage from './pages/workspace/OrganizationsPage'
-import ModulePlaceholder from './pages/placeholder/ModulePlaceholder'
+import ReportsPage from './pages/workspace/ReportsPage'
+import NotificationsPage from './pages/workspace/NotificationsPage'
+import AuditPage from './pages/workspace/AuditPage'
+import SettingsPage from './pages/workspace/SettingsPage'
 
 export default function App() {
   return <Routes>
@@ -18,15 +21,30 @@ export default function App() {
     <Route element={<ProtectedRoute/>}>
       <Route element={<DashboardLayout/>}>
         <Route path="/dashboard" element={<DashboardPage/>}/>
-        <Route element={<AccessRoute roles={['PLATFORM_ADMIN']}/> }><Route path="/organizations" element={<OrganizationsPage/>}/></Route>
-        <Route element={<AccessRoute roles={['CUSTOMER_ADMIN', 'TEAM_MEMBER']} permissions={['ORDER_VIEW']}/> }><Route path="/orders" element={<OrdersPage/>}/></Route>
-        <Route element={<AccessRoute roles={['CUSTOMER_ADMIN', 'TEAM_MEMBER']} permissions={['INVOICE_VIEW']}/> }><Route path="/invoices" element={<InvoicesPage/>}/></Route>
-        <Route element={<AccessRoute roles={['CUSTOMER_ADMIN', 'TEAM_MEMBER']} permissions={['PAYMENT_VIEW']}/> }><Route path="/payments" element={<PaymentsPage/>}/><Route path="/reconciliation" element={<ReconciliationPage/>}/></Route>
-        <Route element={<AccessRoute roles={['CUSTOMER_ADMIN']}/> }><Route path="/team" element={<TeamPage/>}/></Route>
-        <Route element={<AccessRoute roles={['CUSTOMER_ADMIN', 'TEAM_MEMBER']} permissions={['ORDER_VIEW']}/> }><Route path="/reports" element={<ModulePlaceholder title="Reports & analytics" description="Reporting enhancements, transaction search and CSV export are part of the next delivery." nextPhase={3}/>}/></Route>
-        <Route path="/notifications" element={<ModulePlaceholder title="Notifications" description="Review WhatsApp notification events and delivery statuses." nextPhase={3}/>}/>
-        <Route path="/audit" element={<ModulePlaceholder title="Audit logs" description="Review important activity and administrative changes." nextPhase={3}/>}/>
-        <Route path="/settings" element={<ModulePlaceholder title="Settings" description="Account and workspace preferences." nextPhase={3}/>}/>
+        <Route element={<AccessRoute roles={['PLATFORM_ADMIN']}/> }>
+          <Route path="/organizations" element={<OrganizationsPage/>}/>
+        </Route>
+        <Route element={<AccessRoute roles={['CUSTOMER_ADMIN', 'TEAM_MEMBER']} permissions={['ORDER_VIEW']}/> }>
+          <Route path="/orders" element={<OrdersPage/>}/>
+        </Route>
+        <Route element={<AccessRoute roles={['CUSTOMER_ADMIN', 'TEAM_MEMBER']} permissions={['INVOICE_VIEW']}/> }>
+          <Route path="/invoices" element={<InvoicesPage/>}/>
+        </Route>
+        <Route element={<AccessRoute roles={['CUSTOMER_ADMIN', 'TEAM_MEMBER']} permissions={['PAYMENT_VIEW']}/> }>
+          <Route path="/payments" element={<PaymentsPage/>}/>
+          <Route path="/reconciliation" element={<ReconciliationPage/>}/>
+        </Route>
+        <Route element={<AccessRoute roles={['CUSTOMER_ADMIN']}/> }>
+          <Route path="/team" element={<TeamPage/>}/>
+        </Route>
+        <Route element={<AccessRoute roles={['PLATFORM_ADMIN', 'CUSTOMER_ADMIN', 'TEAM_MEMBER']} permissions={['ORDER_VIEW']}/> }>
+          <Route path="/reports" element={<ReportsPage/>}/>
+        </Route>
+        <Route element={<AccessRoute roles={['PLATFORM_ADMIN', 'CUSTOMER_ADMIN']}/> }>
+          <Route path="/notifications" element={<NotificationsPage/>}/>
+          <Route path="/audit" element={<AuditPage/>}/>
+        </Route>
+        <Route path="/settings" element={<SettingsPage/>}/>
       </Route>
     </Route>
     <Route path="/" element={<Navigate to="/dashboard" replace/>}/>

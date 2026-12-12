@@ -11,6 +11,8 @@ function createAuthRouter({ authService, authConfig }) {
   router.post('/refresh', controller.refresh);
   router.post('/logout', controller.logout);
   router.get('/me', authenticate, controller.me);
+  router.patch('/profile', authenticate, controller.updateProfile);
+  router.post('/password', authenticate, controller.changePassword);
 
   return router;
 }
