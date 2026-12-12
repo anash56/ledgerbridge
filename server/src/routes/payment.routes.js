@@ -8,6 +8,7 @@ function createPaymentRouter({ authService, paymentService }) {
   const controller = createPaymentController({ paymentService });
 
   router.use(authenticate);
+  router.get('/reconciliation/export.csv', controller.reconciliationExport);
   router.get('/reconciliation', controller.reconciliation);
   router.get('/', controller.list);
   router.post('/', controller.create);

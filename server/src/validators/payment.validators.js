@@ -18,6 +18,19 @@ const createPaymentSchema = z.object({
   notes: z.string().trim().max(500).optional().nullable(),
 }).strict();
 
+const dateRangeShape = {
+  paymentStatus: z.enum(['UNPAID', 'PARTIALLY_PAID', 'PAID']).optional(),
+  from: z.coerce.date().optional(),
+  to: z.coerce.date().optional(),
+};
+
+function withDateOrder(schema) {
+  return schema.strict().refine((value) => !value.from || !value.to || value.from <= value.to, {
+    message: '`from` must be earlier than or equal to `to`.',
+    path: ['from'],
+  });
+}
+
 const paymentListQuerySchema = z.object({
   mode: z.enum(['UPI', 'NEFT', 'CHEQUE', 'CASH']).optional(),
   invoiceId: z.string().uuid().optional(),
@@ -26,24 +39,22 @@ const paymentListQuerySchema = z.object({
   page: z.coerce.number().int().min(1).default(1),
   limit: z.coerce.number().int().min(1).max(100).default(20),
 }).strict().refine((value) => !value.from || !value.to || value.from <= value.to, {
-  message: '`from` must be earlier than or equal to `to`.',
+  message: '`from` must be earlier than or equal to `to`. ',
   path: ['from'],
 });
 
-const reconciliationQuerySchema = z.object({
-  paymentStatus: z.enum(['UNPAID', 'PARTIALLY_PAID', 'PAID']).optional(),
-  from: z.coerce.date().optional(),
-  to: z.coerce.date().optional(),
+const reconciliationQuerySchema = withDateOrder(z.object({
+  ...dateRangeShape,
   page: z.coerce.number().int().min(1).default(1),
   limit: z.coerce.number().int().min(1).max(100).default(20),
-}).strict().refine((value) => !value.from || !value.to || value.from <= value.to, {
-  message: '`from` must be earlier than or equal to `to`.',
-  path: ['from'],
-});
+}));
+
+const reconciliationExportQuerySchema = withDateOrder(z.object(dateRangeShape));
 
 module.exports = {
   createPaymentSchema,
   paymentListQuerySchema,
   reconciliationQuerySchema,
+  reconciliationExportQuerySchema,
   paymentIdSchema,
 };

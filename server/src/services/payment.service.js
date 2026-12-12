@@ -63,6 +63,13 @@ function paymentState(total, paid) {
   return 'UNPAID';
 }
 
+function csvCell(value) {
+  if (value === null || value === undefined) return '';
+  const raw = value instanceof Date ? value.toISOString() : String(value);
+  const safe = /^[\s]*[=+@\-]/.test(raw) ? `'${raw}` : raw;
+  return `"${safe.replace(/"/g, '""')}"`;
+}
+
 function createPaymentService({ prisma, clock = () => new Date() }) {
   async function createPayment(actor, input) {
     assertPermission(actor, 'PAYMENT_RECORD');
@@ -79,7 +86,6 @@ function createPaymentService({ prisma, clock = () => new Date() }) {
 
     try {
       return await prisma.$transaction(async (tx) => {
-        // Lock the invoice row so concurrent payment requests cannot overshoot its balance.
         const locked = await tx.$queryRaw`
           SELECT id FROM invoices
           WHERE id = ${input.invoiceId}::uuid
@@ -204,7 +210,7 @@ function createPaymentService({ prisma, clock = () => new Date() }) {
     return toPublicPayment(payment);
   }
 
-  async function getReconciliation(actor, filters) {
+  async function buildReconciliationRows(actor, filters) {
     assertPermission(actor, 'PAYMENT_VIEW');
     const where = {
       organizationId: actor.organizationId,
@@ -219,13 +225,13 @@ function createPaymentService({ prisma, clock = () => new Date() }) {
     const invoices = await prisma.invoice.findMany({
       where,
       include: {
-        payments: { select: { amount: true } },
+        payments: { where: { organizationId: actor.organizationId }, select: { amount: true } },
         order: { select: { id: true, orderNumber: true } },
       },
       orderBy: [{ dueDate: 'asc' }, { createdAt: 'desc' }],
     });
 
-    const rows = invoices.map((invoice) => {
+    return invoices.map((invoice) => {
       const paid = invoice.payments.reduce(
         (sum, payment) => sum.plus(payment.amount),
         new Prisma.Decimal(0),
@@ -244,26 +250,45 @@ function createPaymentService({ prisma, clock = () => new Date() }) {
         dueDate: invoice.dueDate,
       };
     }).filter((row) => !filters.paymentStatus || row.paymentStatus === filters.paymentStatus);
+  }
 
-    const totalOutstanding = rows.reduce(
-      (sum, row) => sum.plus(row.outstandingAmount),
-      new Prisma.Decimal(0),
-    );
-    const totalPaid = rows.reduce(
-      (sum, row) => sum.plus(row.paidAmount),
-      new Prisma.Decimal(0),
-    );
+  function summarizeReconciliation(rows) {
+    const totals = new Map();
+    for (const row of rows) {
+      const current = totals.get(row.currency) || {
+        invoiceCount: 0,
+        totalPaid: new Prisma.Decimal(0),
+        totalOutstanding: new Prisma.Decimal(0),
+      };
+      current.invoiceCount += 1;
+      current.totalPaid = current.totalPaid.plus(row.paidAmount);
+      current.totalOutstanding = current.totalOutstanding.plus(row.outstandingAmount);
+      totals.set(row.currency, current);
+    }
+    const byCurrency = [...totals.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([currency, value]) => ({
+      currency,
+      invoiceCount: value.invoiceCount,
+      totalPaid: value.totalPaid.toString(),
+      totalOutstanding: value.totalOutstanding.toString(),
+    }));
+    const singleCurrency = byCurrency.length === 1 ? byCurrency[0] : null;
+    return {
+      invoiceCount: rows.length,
+      byCurrency,
+      // Preserve legacy fields for single-currency clients only. Null avoids false totals.
+      totalPaid: singleCurrency?.totalPaid ?? null,
+      totalOutstanding: singleCurrency?.totalOutstanding ?? null,
+      currency: singleCurrency?.currency ?? null,
+    };
+  }
 
+  async function getReconciliation(actor, filters) {
+    const rows = await buildReconciliationRows(actor, filters);
     const start = (filters.page - 1) * filters.limit;
     const pageRows = rows.slice(start, start + filters.limit);
     return {
       invoices: pageRows,
-      summary: {
-        invoiceCount: rows.length,
-        totalPaid: totalPaid.toString(),
-        totalOutstanding: totalOutstanding.toString(),
-        currency: 'INR',
-      },
+      summary: summarizeReconciliation(rows),
       pagination: {
         page: filters.page,
         limit: filters.limit,
@@ -273,7 +298,18 @@ function createPaymentService({ prisma, clock = () => new Date() }) {
     };
   }
 
-  return { createPayment, listPayments, getPayment, getReconciliation };
+  async function exportReconciliation(actor, filters) {
+    const rows = await buildReconciliationRows(actor, filters);
+    const columns = ['invoiceId', 'invoiceNumber', 'orderId', 'orderNumber', 'dueDate', 'currency', 'invoiceAmount', 'paidAmount', 'outstandingAmount', 'paymentStatus'];
+    const csv = [columns.join(','), ...rows.map((row) => columns.map((column) => csvCell(row[column])).join(','))].join('\r\n');
+    const datePart = (value) => value ? new Date(value).toISOString().slice(0, 10) : 'all';
+    return {
+      csv: `\uFEFF${csv}`,
+      filename: `ledgerbridge-reconciliation-${datePart(filters.from)}-${datePart(filters.to)}.csv`,
+    };
+  }
+
+  return { createPayment, listPayments, getPayment, getReconciliation, exportReconciliation };
 }
 
 module.exports = { createPaymentService, toPublicPayment, paymentState };

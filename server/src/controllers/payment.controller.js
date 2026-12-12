@@ -2,6 +2,7 @@ const {
   createPaymentSchema,
   paymentListQuerySchema,
   reconciliationQuerySchema,
+  reconciliationExportQuerySchema,
   paymentIdSchema,
 } = require('../validators/payment.validators');
 
@@ -38,7 +39,18 @@ function createPaymentController({ paymentService }) {
     } catch (error) { return next(error); }
   }
 
-  return { create, list, get, reconciliation };
+  async function reconciliationExport(req, res, next) {
+    try {
+      const filters = reconciliationExportQuerySchema.parse(req.query);
+      const { csv, filename } = await paymentService.exportReconciliation(req.user, filters);
+      res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+      res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+      res.setHeader('Cache-Control', 'no-store');
+      return res.status(200).send(csv);
+    } catch (error) { return next(error); }
+  }
+
+  return { create, list, get, reconciliation, reconciliationExport };
 }
 
 module.exports = { createPaymentController };

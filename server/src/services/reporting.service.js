@@ -42,43 +42,131 @@ function createReportingService({ prisma }) {
     return { [field]: range };
   }
 
+  function sumCurrencyGroups(groups) {
+    const totals = new Map();
+    for (const row of groups) {
+      const current = totals.get(row.currency) || new Prisma.Decimal(0);
+      totals.set(row.currency, current.plus(row.total || 0));
+    }
+    return [...totals.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([currency, total]) => ({ currency, total: total.toString() }));
+  }
+
+  async function getPaymentTotalsByCurrency({ organizationId, from, to }) {
+    const clauses = [];
+    if (organizationId) clauses.push(Prisma.sql`p."organization_id" = ${organizationId}::uuid`);
+    if (from) clauses.push(Prisma.sql`p."paid_at" >= ${from}`);
+    if (to) {
+      const end = new Date(to);
+      end.setUTCHours(23, 59, 59, 999);
+      clauses.push(Prisma.sql`p."paid_at" <= ${end}`);
+    }
+    const whereSql = clauses.length ? Prisma.sql`WHERE ${Prisma.join(clauses, ' AND ')}` : Prisma.empty;
+    return prisma.$queryRaw(Prisma.sql`
+      SELECT i."currency" AS currency,
+             COUNT(p."id")::int AS count,
+             COALESCE(SUM(p."amount"), 0)::text AS total
+      FROM "payments" p
+      INNER JOIN "invoices" i ON i."id" = p."invoice_id" AND i."organization_id" = p."organization_id"
+      ${whereSql}
+      GROUP BY i."currency"
+      ORDER BY i."currency"
+    `);
+  }
+
+  function summarizeStatusGroups(groups, statuses) {
+    const summary = { total: 0, valueByCurrency: [] };
+    for (const status of statuses) summary[status.toLowerCase()] = 0;
+    for (const row of groups) {
+      summary.total += row._count._all;
+      summary[row.status.toLowerCase()] += row._count._all;
+    }
+    summary.valueByCurrency = sumCurrencyGroups(groups.map((row) => ({ currency: row.currency, total: row._sum.totalAmount || 0 })));
+    // Keep the legacy scalar only when it is mathematically meaningful.
+    summary.value = summary.valueByCurrency.length === 1 ? summary.valueByCurrency[0].total : null;
+    return summary;
+  }
+
+  async function getPlatformDashboard(filters) {
+    const orderWhere = { ...(dateWhere(filters.from, filters.to) || {}) };
+    const invoiceWhere = { ...(dateWhere(filters.from, filters.to) || {}) };
+    const paymentTotalsPromise = getPaymentTotalsByCurrency({ from: filters.from, to: filters.to });
+    const [organizationGroups, orderGroups, invoiceGroups, paymentTotals, recentOrders, recentPayments, memberCount] = await Promise.all([
+      prisma.organization.groupBy({ by: ['status'], _count: { _all: true } }),
+      prisma.order.groupBy({ by: ['status', 'currency'], where: orderWhere, _count: { _all: true }, _sum: { totalAmount: true } }),
+      prisma.invoice.groupBy({ by: ['status', 'currency'], where: invoiceWhere, _count: { _all: true }, _sum: { totalAmount: true } }),
+      paymentTotalsPromise,
+      prisma.order.findMany({ where: orderWhere, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], take: 5, select: { id: true, orderNumber: true, status: true, totalAmount: true, currency: true, createdAt: true, createdBy: { select: { name: true, email: true } }, organization: { select: { id: true, name: true } } } }),
+      prisma.payment.findMany({ where: dateWhere(filters.from, filters.to, 'paidAt') || {}, orderBy: [{ paidAt: 'desc' }, { id: 'desc' }], take: 5, select: { id: true, mode: true, reference: true, amount: true, paidAt: true, invoice: { select: { invoiceNumber: true, currency: true } }, recordedBy: { select: { name: true, email: true } }, organization: { select: { id: true, name: true } } } }),
+      prisma.user.count({ where: { role: 'TEAM_MEMBER', status: 'ACTIVE' } }),
+    ]);
+
+    const organizations = { total: 0, active: 0, suspended: 0, archived: 0 };
+    for (const row of organizationGroups) {
+      organizations.total += row._count._all;
+      organizations[row.status.toLowerCase()] = row._count._all;
+    }
+    const orders = summarizeStatusGroups(orderGroups, ['PENDING', 'APPROVED', 'REJECTED', 'INVOICED', 'CANCELLED']);
+    const invoices = summarizeStatusGroups(invoiceGroups, ['DRAFT', 'APPROVED', 'VOID']);
+    const paymentCount = paymentTotals.reduce((sum, row) => sum + row.count, 0);
+    const paymentTotalsByCurrency = paymentTotals.map((row) => ({ currency: row.currency, total: String(row.total) }));
+
+    return {
+      scope: 'PLATFORM',
+      organization: null,
+      period: { from: filters.from || null, to: filters.to || null },
+      summary: {
+        organizations,
+        orders,
+        invoices,
+        payments: {
+          count: paymentCount,
+          totalByCurrency: paymentTotalsByCurrency,
+          total: paymentTotalsByCurrency.length === 1 ? paymentTotalsByCurrency[0].total : null,
+          currency: paymentTotalsByCurrency.length === 1 ? paymentTotalsByCurrency[0].currency : null,
+        },
+        activeTeamMembers: memberCount,
+      },
+      recentOrders: recentOrders.map((item) => ({ ...item, totalAmount: item.totalAmount.toString() })),
+      recentPayments: recentPayments.map((item) => ({ ...item, amount: item.amount.toString() })),
+    };
+  }
+
   async function getDashboard(actor, filters) {
+    assertActor(actor);
+    if (actor.role === 'PLATFORM_ADMIN' && !filters.organizationId) return getPlatformDashboard(filters);
+
     const organization = await resolveScope(actor, filters.organizationId);
     const organizationId = organization.id;
     const orderWhere = { organizationId, ...(dateWhere(filters.from, filters.to) || {}) };
     const invoiceWhere = { organizationId, ...(dateWhere(filters.from, filters.to) || {}) };
     const paymentWhere = { organizationId, ...(dateWhere(filters.from, filters.to, 'paidAt') || {}) };
 
-    const [orderGroups, invoiceGroups, paymentAggregate, recentOrders, recentPayments, memberCount] = await Promise.all([
-      prisma.order.groupBy({ by: ['status'], where: orderWhere, _count: { _all: true }, _sum: { totalAmount: true } }),
-      prisma.invoice.groupBy({ by: ['status'], where: invoiceWhere, _count: { _all: true }, _sum: { totalAmount: true } }),
-      prisma.payment.aggregate({ where: paymentWhere, _sum: { amount: true }, _count: { _all: true } }),
+    const [orderGroups, invoiceGroups, paymentTotals, recentOrders, recentPayments, memberCount] = await Promise.all([
+      prisma.order.groupBy({ by: ['status', 'currency'], where: orderWhere, _count: { _all: true }, _sum: { totalAmount: true } }),
+      prisma.invoice.groupBy({ by: ['status', 'currency'], where: invoiceWhere, _count: { _all: true }, _sum: { totalAmount: true } }),
+      getPaymentTotalsByCurrency({ organizationId, from: filters.from, to: filters.to }),
       prisma.order.findMany({ where: orderWhere, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], take: 5, select: { id: true, orderNumber: true, status: true, totalAmount: true, currency: true, createdAt: true, createdBy: { select: { name: true, email: true } } } }),
       prisma.payment.findMany({ where: paymentWhere, orderBy: [{ paidAt: 'desc' }, { id: 'desc' }], take: 5, select: { id: true, mode: true, reference: true, amount: true, paidAt: true, invoice: { select: { invoiceNumber: true, currency: true } }, recordedBy: { select: { name: true, email: true } } } }),
       prisma.user.count({ where: { organizationId, role: 'TEAM_MEMBER', status: 'ACTIVE' } }),
     ]);
 
-    const orders = { total: 0, pending: 0, approved: 0, rejected: 0, invoiced: 0, cancelled: 0, value: '0' };
-    for (const row of orderGroups) {
-      orders.total += row._count._all;
-      orders[row.status.toLowerCase()] = row._count._all;
-      orders.value = new Prisma.Decimal(orders.value).plus(row._sum.totalAmount || 0).toString();
-    }
-    const invoices = { total: 0, draft: 0, approved: 0, void: 0, value: '0' };
-    for (const row of invoiceGroups) {
-      invoices.total += row._count._all;
-      invoices[row.status.toLowerCase()] = row._count._all;
-      invoices.value = new Prisma.Decimal(invoices.value).plus(row._sum.totalAmount || 0).toString();
-    }
-    const totalPaid = paymentAggregate._sum.amount || new Prisma.Decimal(0);
-
+    const orders = summarizeStatusGroups(orderGroups, ['PENDING', 'APPROVED', 'REJECTED', 'INVOICED', 'CANCELLED']);
+    const invoices = summarizeStatusGroups(invoiceGroups, ['DRAFT', 'APPROVED', 'VOID']);
+    const paymentCount = paymentTotals.reduce((sum, row) => sum + row.count, 0);
+    const paymentTotalsByCurrency = paymentTotals.map((row) => ({ currency: row.currency, total: String(row.total) }));
     return {
+      scope: 'ORGANIZATION',
       organization,
       period: { from: filters.from || null, to: filters.to || null },
       summary: {
         orders,
         invoices,
-        payments: { count: paymentAggregate._count._all, total: totalPaid.toString(), currency: 'INR' },
+        payments: {
+          count: paymentCount,
+          totalByCurrency: paymentTotalsByCurrency,
+          total: paymentTotalsByCurrency.length === 1 ? paymentTotalsByCurrency[0].total : null,
+          currency: paymentTotalsByCurrency.length === 1 ? paymentTotalsByCurrency[0].currency : null,
+        },
         activeTeamMembers: memberCount,
       },
       recentOrders: recentOrders.map((item) => ({ ...item, totalAmount: item.totalAmount.toString() })),
@@ -116,7 +204,6 @@ function createReportingService({ prisma }) {
     const escape = (value) => {
       if (value === null || value === undefined) return '';
       const raw = value instanceof Date ? value.toISOString() : String(value);
-      // CSV formula-injection protection for spreadsheet applications.
       const safe = /^[\s]*[=+@\-]/.test(raw) ? `'${raw}` : raw;
       return `"${safe.replace(/"/g, '""')}"`;
     };
