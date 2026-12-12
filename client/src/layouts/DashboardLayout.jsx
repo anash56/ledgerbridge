@@ -3,20 +3,20 @@ import { NavLink, Outlet, useNavigate } from 'react-router-dom'
 import { Activity, Bell, Building2, ChevronDown, ChevronLeft, ClipboardList, CreditCard, FileText, LayoutDashboard, LogOut, Menu, PanelLeftClose, Search, Settings, Users, Wallet, X } from 'lucide-react'
 import Brand from '../components/Brand'
 import { useAuth } from '../context/AuthContext'
-import { getRole } from '../utils/access'
+import { getRole, canAccess } from '../utils/access'
 
 const navigation = [
   { label: 'Overview', items: [{ label: 'Dashboard', path: '/dashboard', icon: LayoutDashboard }] },
   { label: 'WORKSPACE', items: [
     { label: 'Organizations', path: '/organizations', icon: Building2, roles: ['PLATFORM_ADMIN'] },
-    { label: 'Orders', path: '/orders', icon: ClipboardList, permissions: ['ORDER_VIEW'] },
-    { label: 'Invoices', path: '/invoices', icon: FileText, permissions: ['INVOICE_VIEW'] },
-    { label: 'Payments', path: '/payments', icon: CreditCard, permissions: ['PAYMENT_VIEW'] },
-    { label: 'Reconciliation', path: '/reconciliation', icon: Wallet, permissions: ['PAYMENT_VIEW'] },
+    { label: 'Orders', path: '/orders', icon: ClipboardList, roles: ['CUSTOMER_ADMIN', 'TEAM_MEMBER'], permissions: ['ORDER_VIEW'] },
+    { label: 'Invoices', path: '/invoices', icon: FileText, roles: ['CUSTOMER_ADMIN', 'TEAM_MEMBER'], permissions: ['INVOICE_VIEW'] },
+    { label: 'Payments', path: '/payments', icon: CreditCard, roles: ['CUSTOMER_ADMIN', 'TEAM_MEMBER'], permissions: ['PAYMENT_VIEW'] },
+    { label: 'Reconciliation', path: '/reconciliation', icon: Wallet, roles: ['CUSTOMER_ADMIN', 'TEAM_MEMBER'], permissions: ['PAYMENT_VIEW'] },
     { label: 'Team management', path: '/team', icon: Users, roles: ['CUSTOMER_ADMIN'] },
   ] },
   { label: 'INSIGHTS', items: [
-    { label: 'Reports', path: '/reports', icon: Activity, permissions: ['ORDER_VIEW'] },
+    { label: 'Reports', path: '/reports', icon: Activity, roles: ['CUSTOMER_ADMIN', 'TEAM_MEMBER'], permissions: ['ORDER_VIEW'] },
     { label: 'Notifications', path: '/notifications', icon: Bell, roles: ['PLATFORM_ADMIN', 'CUSTOMER_ADMIN'] },
     { label: 'Audit logs', path: '/audit', icon: Activity, roles: ['PLATFORM_ADMIN', 'CUSTOMER_ADMIN'] },
   ] },
@@ -50,7 +50,7 @@ export default function DashboardLayout() {
       <div className="workspace-switch"><span className="workspace-avatar">{(user?.organization?.name || 'LB').slice(0, 1).toUpperCase()}</span><span className="workspace-copy"><strong>{user?.organization?.name || (role === 'PLATFORM_ADMIN' ? 'Platform workspace' : 'Your organization')}</strong><small>{role.replaceAll('_', ' ')}</small></span><ChevronDown size={15} /></div>
       <nav className="sidebar-nav" aria-label="Main navigation">
         {navigation.map((section) => {
-          const links = section.items.filter((item) => (!item.roles || item.roles.includes(role)) && (!item.permissions || item.permissions.every((permission) => (user?.permissions || []).some((entry) => (typeof entry === 'string' ? entry : entry.code || entry.permission) === permission) || ['CUSTOMER_ADMIN', 'PLATFORM_ADMIN'].includes(role))))
+          const links = section.items.filter((item) => (!item.roles || item.roles.includes(role)) && (!item.permissions || canAccess(user, item.permissions)))
           if (!links.length) return null
           return <div className="nav-section" key={section.label}><p className="nav-section-label">{collapsed ? '' : section.label}</p>{links.map((item) => <NavLink key={item.path} to={item.path} end={item.path === '/dashboard'} onClick={() => setMobileOpen(false)} className={({ isActive }) => `nav-link ${isActive ? 'nav-link-active' : ''}`} title={collapsed ? item.label : undefined}><item.icon size={18} strokeWidth={1.9} /><span>{item.label}</span></NavLink>)}</div>
         })}

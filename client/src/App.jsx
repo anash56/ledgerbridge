@@ -2,21 +2,15 @@ import { Navigate, Route, Routes } from 'react-router-dom'
 import DashboardLayout from './layouts/DashboardLayout'
 import LoginPage from './pages/auth/LoginPage'
 import DashboardPage from './pages/dashboard/DashboardPage'
-import ModulePlaceholder from './pages/placeholder/ModulePlaceholder'
 import ProtectedRoute from './routes/ProtectedRoute'
-
-const modules = [
-  { path: 'organizations', title: 'Organizations', description: 'Manage customer organizations and their workspace access.', phase: 2 },
-  { path: 'orders', title: 'Orders', description: 'Create and manage order requests through approval.', phase: 2 },
-  { path: 'invoices', title: 'Invoices', description: 'Create invoices from approved orders and manage invoice approvals.', phase: 2 },
-  { path: 'payments', title: 'Payments', description: 'Record incoming payments and review payment history.', phase: 2 },
-  { path: 'reconciliation', title: 'Reconciliation', description: 'Review invoice balances, partial payments and outstanding amounts.', phase: 2 },
-  { path: 'team', title: 'Team management', description: 'Manage team members and their assigned permissions.', phase: 2 },
-  { path: 'reports', title: 'Reports & analytics', description: 'Explore transaction data, business summaries and exports.', phase: 3 },
-  { path: 'notifications', title: 'Notifications', description: 'Review WhatsApp notification events and delivery statuses.', phase: 3 },
-  { path: 'audit', title: 'Audit logs', description: 'Review important activity and administrative changes.', phase: 3 },
-  { path: 'settings', title: 'Settings', description: 'Manage your account and workspace preferences.', phase: 3 },
-]
+import AccessRoute from './routes/AccessRoute'
+import OrdersPage from './pages/workspace/OrdersPage'
+import InvoicesPage from './pages/workspace/InvoicesPage'
+import PaymentsPage from './pages/workspace/PaymentsPage'
+import ReconciliationPage from './pages/workspace/ReconciliationPage'
+import TeamPage from './pages/workspace/TeamPage'
+import OrganizationsPage from './pages/workspace/OrganizationsPage'
+import ModulePlaceholder from './pages/placeholder/ModulePlaceholder'
 
 export default function App() {
   return <Routes>
@@ -24,7 +18,15 @@ export default function App() {
     <Route element={<ProtectedRoute/>}>
       <Route element={<DashboardLayout/>}>
         <Route path="/dashboard" element={<DashboardPage/>}/>
-        {modules.map((module) => <Route key={module.path} path={`/${module.path}`} element={<ModulePlaceholder title={module.title} description={module.description} nextPhase={module.phase}/>}/>) }
+        <Route element={<AccessRoute roles={['PLATFORM_ADMIN']}/> }><Route path="/organizations" element={<OrganizationsPage/>}/></Route>
+        <Route element={<AccessRoute roles={['CUSTOMER_ADMIN', 'TEAM_MEMBER']} permissions={['ORDER_VIEW']}/> }><Route path="/orders" element={<OrdersPage/>}/></Route>
+        <Route element={<AccessRoute roles={['CUSTOMER_ADMIN', 'TEAM_MEMBER']} permissions={['INVOICE_VIEW']}/> }><Route path="/invoices" element={<InvoicesPage/>}/></Route>
+        <Route element={<AccessRoute roles={['CUSTOMER_ADMIN', 'TEAM_MEMBER']} permissions={['PAYMENT_VIEW']}/> }><Route path="/payments" element={<PaymentsPage/>}/><Route path="/reconciliation" element={<ReconciliationPage/>}/></Route>
+        <Route element={<AccessRoute roles={['CUSTOMER_ADMIN']}/> }><Route path="/team" element={<TeamPage/>}/></Route>
+        <Route element={<AccessRoute roles={['CUSTOMER_ADMIN', 'TEAM_MEMBER']} permissions={['ORDER_VIEW']}/> }><Route path="/reports" element={<ModulePlaceholder title="Reports & analytics" description="Reporting enhancements, transaction search and CSV export are part of the next delivery." nextPhase={3}/>}/></Route>
+        <Route path="/notifications" element={<ModulePlaceholder title="Notifications" description="Review WhatsApp notification events and delivery statuses." nextPhase={3}/>}/>
+        <Route path="/audit" element={<ModulePlaceholder title="Audit logs" description="Review important activity and administrative changes." nextPhase={3}/>}/>
+        <Route path="/settings" element={<ModulePlaceholder title="Settings" description="Account and workspace preferences." nextPhase={3}/>}/>
       </Route>
     </Route>
     <Route path="/" element={<Navigate to="/dashboard" replace/>}/>
