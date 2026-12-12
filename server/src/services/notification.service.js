@@ -1,19 +1,41 @@
 const { HttpError } = require('../utils/http-error');
 
 const STATUS_RANK = Object.freeze({ PENDING: 0, SIMULATED: 1, SENT: 1, DELIVERED: 2, READ: 3, FAILED: 4 });
+const DEFAULT_MAX_ATTEMPTS = 3;
 
-function createNotificationService({ prisma, provider, clock = () => new Date(), logger = console }) {
+function createNotificationService({
+  prisma,
+  provider,
+  clock = () => new Date(),
+  logger = console,
+  maxAttempts = Number.parseInt(process.env.NOTIFICATION_MAX_ATTEMPTS || String(DEFAULT_MAX_ATTEMPTS), 10),
+}) {
+  const retryLimit = Number.isInteger(maxAttempts) && maxAttempts > 0 ? maxAttempts : DEFAULT_MAX_ATTEMPTS;
+
   async function dispatch(notification) {
     try {
       const result = await provider.send({ notification });
-      return await prisma.notification.update({
+      // A webhook may arrive before the send API response is persisted. Never
+      // downgrade a callback-advanced state when that response comes back.
+      const current = await prisma.notification.findUnique({ where: { id: notification.id } });
+      if (!current) throw new Error('Notification disappeared during dispatch.');
+      const resultStatus = result.status;
+      const currentRank = STATUS_RANK[current.status] ?? -1;
+      const resultRank = STATUS_RANK[resultStatus] ?? -1;
+      if (current.providerMessageId && currentRank > resultRank) {
+        return prisma.notification.update({
+          where: { id: notification.id },
+          data: { attemptCount: { increment: 1 } },
+        });
+      }
+      return prisma.notification.update({
         where: { id: notification.id },
         data: {
           provider: provider.name,
-          status: result.status,
+          status: resultStatus,
           providerMessageId: result.providerMessageId,
           attemptCount: { increment: 1 },
-          ...(result.status === 'SENT' ? { sentAt: clock() } : {}),
+          ...(resultStatus === 'SENT' ? { sentAt: current.sentAt || clock() } : {}),
           errorMessage: null,
         },
       });
@@ -21,13 +43,47 @@ function createNotificationService({ prisma, provider, clock = () => new Date(),
       logger.error?.('WhatsApp notification dispatch failed', { notificationId: notification.id, error: error.message });
       return prisma.notification.update({
         where: { id: notification.id },
-        data: { provider: provider.name, status: 'FAILED', attemptCount: { increment: 1 }, errorMessage: String(error.message || 'Notification delivery failed.').slice(0, 1000) },
+        data: {
+          provider: provider.name,
+          status: 'FAILED',
+          attemptCount: { increment: 1 },
+          errorMessage: String(error.message || 'Notification delivery failed.').slice(0, 1000),
+        },
       });
     }
   }
 
+  async function claimRetry(id, recipient) {
+    // updateMany with status+attemptCount in the WHERE clause is a compare-and-set:
+    // only one concurrent retry request can claim the failed row.
+    const latest = await prisma.notification.findUnique({ where: { id } });
+    if (!latest) throw new HttpError(404, 'Notification not found.', 'NOTIFICATION_NOT_FOUND');
+    if (latest.status !== 'FAILED') throw new HttpError(409, 'Only failed notifications can be retried.', 'NOTIFICATION_NOT_RETRYABLE');
+    if (latest.attemptCount >= retryLimit) {
+      throw new HttpError(409, `Maximum delivery attempts (${retryLimit}) reached.`, 'NOTIFICATION_RETRY_LIMIT_REACHED');
+    }
+    const claimed = await prisma.notification.updateMany({
+      where: { id, status: 'FAILED', attemptCount: latest.attemptCount },
+      data: {
+        recipient,
+        status: 'PENDING',
+        providerMessageId: null,
+        sentAt: null,
+        deliveredAt: null,
+        readAt: null,
+        errorMessage: null,
+      },
+    });
+    if (claimed.count !== 1) {
+      throw new HttpError(409, 'Another request has already claimed this notification retry.', 'NOTIFICATION_RETRY_IN_PROGRESS');
+    }
+    return prisma.notification.findUnique({ where: { id } });
+  }
+
   async function createAndDispatch({ organizationId, eventType, message, templateName, templateParameters = [], recipient }) {
-    const destination = recipient || await prisma.organization.findUnique({ where: { id: organizationId }, select: { whatsappPhoneNumber: true } }).then((row) => row?.whatsappPhoneNumber || null);
+    const destination = recipient || await prisma.organization.findUnique({
+      where: { id: organizationId }, select: { whatsappPhoneNumber: true },
+    }).then((row) => row?.whatsappPhoneNumber || null);
     const notification = await prisma.notification.create({
       data: {
         organizationId,
@@ -36,7 +92,11 @@ function createNotificationService({ prisma, provider, clock = () => new Date(),
         message,
         provider: provider.name,
         status: 'PENDING',
-        payload: { templateName, templateParameters: templateParameters.map(String), language: process.env.META_WHATSAPP_TEMPLATE_LANGUAGE || 'en_US' },
+        payload: {
+          templateName,
+          templateParameters: templateParameters.map(String),
+          language: process.env.META_WHATSAPP_TEMPLATE_LANGUAGE || 'en_US',
+        },
         ...(destination ? {} : { errorMessage: 'WhatsApp recipient is not configured for this organization.' }),
       },
     });
@@ -107,7 +167,6 @@ function createNotificationService({ prisma, provider, clock = () => new Date(),
     if (!actor || !['PLATFORM_ADMIN', 'CUSTOMER_ADMIN'].includes(actor.role)) throw new HttpError(403, 'Only administrators can retry notifications.', 'FORBIDDEN');
     const notification = await get(actor, id);
     if (actor.role !== 'PLATFORM_ADMIN' && notification.organizationId !== actor.organizationId) throw new HttpError(404, 'Notification not found.', 'NOTIFICATION_NOT_FOUND');
-    if (notification.status !== 'FAILED') throw new HttpError(409, 'Only failed notifications can be retried.', 'NOTIFICATION_NOT_RETRYABLE');
     if (notification.provider !== provider.name) throw new HttpError(409, 'The active notification provider differs from the original provider.', 'NOTIFICATION_PROVIDER_MISMATCH');
     let recipient = notification.recipient;
     if (recipient === 'UNCONFIGURED') {
@@ -115,7 +174,7 @@ function createNotificationService({ prisma, provider, clock = () => new Date(),
       recipient = organization?.whatsappPhoneNumber;
       if (!recipient) throw new HttpError(409, 'Configure an organization WhatsApp recipient before retrying.', 'WHATSAPP_RECIPIENT_REQUIRED');
     }
-    const pending = await prisma.notification.update({ where: { id }, data: { recipient, status: 'PENDING', providerMessageId: null, sentAt: null, deliveredAt: null, readAt: null, errorMessage: null } });
+    const pending = await claimRetry(id, recipient);
     return dispatch(pending);
   }
 
@@ -131,7 +190,10 @@ function createNotificationService({ prisma, provider, clock = () => new Date(),
     if (notification.provider !== 'SIMULATOR') throw new HttpError(409, 'Only simulator notifications can receive simulated delivery updates.', 'INVALID_SIMULATOR_TRANSITION');
     const allowed = notification.status === 'SIMULATED' ? ['DELIVERED', 'FAILED'] : notification.status === 'DELIVERED' ? ['READ'] : [];
     if (!allowed.includes(status)) throw new HttpError(409, `Cannot move a ${notification.status} notification to ${status}.`, 'INVALID_SIMULATOR_TRANSITION');
-    return prisma.notification.update({ where: { id }, data: { status, ...(status === 'DELIVERED' ? { deliveredAt: clock() } : {}), ...(status === 'READ' ? { readAt: clock() } : {}), errorMessage: status === 'FAILED' ? 'Simulated delivery failure.' : null } });
+    const data = { status, ...(status === 'DELIVERED' ? { deliveredAt: clock() } : {}), ...(status === 'READ' ? { readAt: clock() } : {}), errorMessage: status === 'FAILED' ? 'Simulated delivery failure.' : null };
+    const updated = await prisma.notification.updateMany({ where: { id, organizationId: actor.organizationId, status: notification.status }, data });
+    if (updated.count !== 1) throw new HttpError(409, 'Notification state changed. Refresh and try again.', 'NOTIFICATION_STATE_CONFLICT');
+    return get(actor, id);
   }
 
   async function applyMetaStatuses(statuses) {
@@ -143,17 +205,30 @@ function createNotificationService({ prisma, provider, clock = () => new Date(),
       const next = item.status.toUpperCase();
       const currentRank = STATUS_RANK[current.status] ?? -1;
       const nextRank = STATUS_RANK[next] ?? -1;
+      // FAILED is terminal; SENT/DELIVERED/READ callbacks are strictly monotonic.
       if (nextRank <= currentRank || current.status === 'FAILED') continue;
       const errors = Array.isArray(item.errors) ? item.errors.map((entry) => entry.title || entry.message || entry.code).join('; ') : null;
-      const updated = await prisma.notification.update({ where: { id: current.id }, data: { status: next, ...(next === 'SENT' ? { sentAt: current.sentAt || clock() } : {}), ...(next === 'DELIVERED' ? { deliveredAt: clock() } : {}), ...(next === 'READ' ? { readAt: clock() } : {}), ...(next === 'FAILED' ? { errorMessage: (errors || 'Meta reported message delivery failure.').slice(0, 1000) } : {}) } });
-      results.push(updated.id);
+      const data = {
+        status: next,
+        ...(next === 'SENT' ? { sentAt: current.sentAt || clock() } : {}),
+        ...(next === 'DELIVERED' ? { deliveredAt: current.deliveredAt || clock() } : {}),
+        ...(next === 'READ' ? { readAt: current.readAt || clock() } : {}),
+        ...(next === 'FAILED' ? { errorMessage: (errors || 'Meta reported message delivery failure.').slice(0, 1000) } : {}),
+      };
+      // Optimistic compare-and-set prevents a stale callback from overwriting
+      // a later state written by another webhook request.
+      const updated = await prisma.notification.updateMany({
+        where: { id: current.id, status: current.status, providerMessageId: item.id, provider: 'META' },
+        data,
+      });
+      if (updated.count === 1) results.push(current.id);
     }
     return results;
   }
 
   async function getCapabilities(actor) {
     if (!actor || !['PLATFORM_ADMIN', 'CUSTOMER_ADMIN'].includes(actor.role)) throw new HttpError(403, 'You cannot view notification capabilities.', 'FORBIDDEN');
-    return { provider: provider.name, simulatorEnabled: provider.name === 'SIMULATOR', canConfigureRecipient: actor.role === 'CUSTOMER_ADMIN' };
+    return { provider: provider.name, simulatorEnabled: provider.name === 'SIMULATOR', canConfigureRecipient: actor.role === 'CUSTOMER_ADMIN', maxAttempts: retryLimit };
   }
 
   async function getRecipient(actor) {
@@ -164,4 +239,4 @@ function createNotificationService({ prisma, provider, clock = () => new Date(),
   return { notifyOrderCreated, notifyOrderApproved, notifyPaymentRecorded, list, get, setRecipient, retry, simulatorTest, updateSimulatorStatus, applyMetaStatuses, getRecipient, getCapabilities };
 }
 
-module.exports = { createNotificationService };
+module.exports = { createNotificationService, STATUS_RANK, DEFAULT_MAX_ATTEMPTS };
