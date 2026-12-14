@@ -62,17 +62,17 @@ flowchart LR
    cp server/.env.example server/.env
    cp client/.env.example client/.env.development
    ```
-   Edit `server/.env` and set `JWT_ACCESS_SECRET` (at least 32 characters), `SEED_ADMIN_EMAIL` and `SEED_ADMIN_PASSWORD` (at least 12 characters).
+   In `server/.env`, set your `JWT_ACCESS_SECRET` (32+ chars), `SEED_ADMIN_EMAIL`, and `SEED_ADMIN_PASSWORD` (12+ chars). Keep `COOKIE_SECURE=false` and `COOKIE_SAME_SITE=lax` locally.
 
-4. **Run Prisma migrations and seed the database**:
+4. **Apply Prisma migrations and seed your Platform Admin**:
    ```bash
    cd server
    npx prisma migrate deploy
    npm run db:seed
    ```
-   Run the migrations before starting the server. The notification worker needs the latest migration (it adds the `QUEUED` status).
+   Always run `npx prisma migrate deploy` before starting the server—the notification outbox worker depends on the `QUEUED` value in `NotificationStatus`.
 
-5. **Run the server and client**:
+5. **Run both apps locally**:
    ```bash
    # Terminal 1 (API on http://localhost:5000)
    cd server
@@ -83,27 +83,25 @@ flowchart LR
    npm run dev
    ```
 
-## 4. Getting Started: Accounts & Walkthrough
+## 4. Your Accounts & Verification Walkthrough
 
-### Accounts
-The app has no public sign-up page. Accounts are created like this:
+### How Accounts Work
+There is no public sign-up page:
+- **Platform Admin**: seeded by `npm run db:seed` (`server/seed.js`) using your `SEED_ADMIN_EMAIL` and `SEED_ADMIN_PASSWORD` in `server/.env`. Use this account to log in first.
+- **Customer Admin**: created by you when you create an organization in step 1.
+- **Team Member**: created by the Customer Admin in step 2 with explicit permissions.
 
-- **Platform Admin**: created by the seed script (`npm run db:seed`) from `SEED_ADMIN_EMAIL` and `SEED_ADMIN_PASSWORD` in `server/.env`. This is the first login.
-- **Customer Admin**: created by the Platform Admin when creating an organization (walkthrough step 1).
-- **Team Member**: created by the Customer Admin, who chooses their permissions (walkthrough step 2).
-
-
-### End-to-End Walkthrough
-1. **Create an organization & Customer Admin**: Sign in as Platform Admin → open **Organizations** → **New organization** → enter organization name and initial Customer Admin details.
-2. **Add a Team Member & assign permissions**: Sign in as the new Customer Admin → open **Team management** → **Add member** → select granular permissions (e.g., `ORDER_CREATE`, `ORDER_VIEW`, `ORDER_APPROVE`, `INVOICE_CREATE`, `INVOICE_VIEW`, `INVOICE_APPROVE`, `PAYMENT_RECORD`, `PAYMENT_VIEW`).
+### End-to-End Walkthrough (Local or Production)
+1. **Create an organization & Customer Admin**: Sign in as Platform Admin → open **Organizations** → **New organization** → fill workspace details and initial Customer Admin credentials.
+2. **Add a Team Member & permissions**: Sign in as that Customer Admin → open **Team management** → **Add member** → select granular permissions (e.g., `ORDER_CREATE`, `ORDER_VIEW`, `ORDER_APPROVE`, `INVOICE_CREATE`, `INVOICE_VIEW`, `INVOICE_APPROVE`, `PAYMENT_RECORD`, `PAYMENT_VIEW`).
 3. **Place an order**: Open **Orders** → **New order** → add line items and tax rate → submit (`PENDING`).
-4. **Approve the order**: Click **Approve** on the pending order (`PENDING` → `APPROVED`). This queues an `ORDER_APPROVED` notification in the outbox.
-5. **Generate & approve an invoice**: Open **Invoices** → **Create invoice** → select the approved order (`DRAFT`; the order moves to `INVOICED`) → click **Approve** (`APPROVED`).
-6. **Record a partial payment**: Open **Payments** → **Record payment** → enter less than the invoice total (e.g. `400` on a `1000` invoice). Attempting to pay more than the remaining balance returns `409 Conflict`.
-7. **View reconciliation**: Open **Reconciliation** (or **Platform reconciliation** as Platform Admin) to inspect `Ordered → Invoiced → Paid → Balance Due` and payment status (`PARTIALLY_PAID`).
-8. **Export CSV**: Click **Export CSV** on Reconciliation or **Reports & analytics** (respecting tenant scope, dataset permissions, and `userId`/status/date filters).
-9. **Inspect notification log**: Open **Notifications** → configure a WhatsApp recipient number in E.164 format (e.g. `+919876543210`) → observe `QUEUED` → `SIMULATED`/`SENT` status transitions, attempt counts, and simulator/retry actions.
-10. **Inspect audit log**: Open **Audit logs** → click **View before / after** on any record to view standardized `before` and `after` snapshots.
+4. **Approve the order**: Click **Approve** (`PENDING` → `APPROVED`). This inserts a `QUEUED` `ORDER_APPROVED` notification into the outbox.
+5. **Generate & approve an invoice**: Open **Invoices** → **Create invoice** → select the approved order (`DRAFT`; order moves to `INVOICED`) → click **Approve** (`APPROVED`).
+6. **Record a partial payment**: Open **Payments** → **Record payment** → pay part of the balance (e.g. `400` on `1000`). Trying to pay above the remaining balance returns `409 Conflict`.
+7. **Check reconciliation**: Open **Reconciliation** (tenant) or **Platform reconciliation** (Platform Admin) to verify `Ordered → Invoiced → Paid → Balance Due` (`PARTIALLY_PAID`).
+8. **Export CSV**: Click **Export CSV** on Reconciliation or **Reports & analytics** (after testing `userId`, status, date, and search filters + **Clear filters**).
+9. **Check notifications**: Open **Notifications** → set a WhatsApp E.164 recipient (e.g. `+919876543210`) → verify `QUEUED` → `SIMULATED`/`SENT`, masked recipient in the table vs full number in the modal, and `Sent` timestamp.
+10. **Check audit logs**: Open **Audit logs** → click **View before / after** to inspect standardized `before` / `after` snapshots.
 
 ## 5. Roles & Permissions
 
@@ -155,25 +153,34 @@ The Meta provider and the delivery webhook are implemented. During testing with 
 - Configure Meta's webhook callback URL to `https://<your-api-domain>/api/webhooks/whatsapp` with verify token `META_WEBHOOK_VERIFY_TOKEN` and subscribe to the `messages` field.
 - An HTTP `200` from Meta's `/messages` endpoint only means Meta accepted the request (`status = SENT`). Actual delivery (`DELIVERED`), read receipts (`READ`), and asynchronous failures (`FAILED`) are confirmed by signed `POST /api/webhooks/whatsapp` callbacks, verified against `META_APP_SECRET` and matched to `META_WHATSAPP_PHONE_NUMBER_ID`.
 
-## 7. Deployment Notes (Vercel + Render + Neon)
+## 7. Your Deployment & Operations Checklist (Vercel + Render + Neon)
 
-- **Frontend (Vercel)**: Deploy `client/` as a Vite app. Set `VITE_API_BASE_URL` (or rely on `client/vercel.json` `/api/:path*` rewrites pointing to your Render backend URL).
-- **Backend (Render)**: Deploy `server/` with `npm run db:migrate:deploy && npm start` (or run `prisma migrate deploy` in the build/release command).
-- **Database (Neon)**: Use Neon's direct connection string (hostname without `-pooler`) when running migrations. To set up a new database, run these once from your machine:
-  ```bash
-  cd server
-  # set DATABASE_URL, SEED_ADMIN_EMAIL and SEED_ADMIN_PASSWORD for this terminal session, then:
-  npx prisma migrate deploy
-  npm run db:seed
-  ```
-- **Required Production Environment Variables (Server)**:
+- **Deploy backend and frontend together**:
+  - Whenever you push `client/` changes (such as Platform Admin `/platform/orders` and `/platform/reconciliation`), you **must also deploy `server/` to Render** and run `npx prisma migrate deploy` on Neon. If Vercel updates before Render deploys `server/`, `/platform/orders` and `/platform/reconciliation` will return `404 Resource not found.`
+- **Backend (Render)**:
+  - Build command: `npm install && npx prisma generate && npx prisma migrate deploy`
+  - Start command: `npm start`
+  - Keep Render + Neon awake on free tier by pointing UptimeRobot (or cron-job.org) at `GET https://ledgerbridge-api-697t.onrender.com/api/health` every **5 minutes** (it runs `SELECT 1` and returns `{ status: "ok", db: "ok" }`).
+- **Database (Neon)**:
+  - Set `DATABASE_URL` on Render to Neon's **pooled** (`-pooler`) URL; `server/src/database/prisma.js` automatically adds `connect_timeout=30`, `sslmode=require`, `pgbouncer=true`, and `connection_limit=1` at runtime if missing.
+  - When running `npx prisma migrate deploy` or `npm run db:seed` manually from your machine against Neon, use Neon's **direct** (non-`-pooler`) URL in `DATABASE_URL`:
+    ```bash
+    cd server
+    # set DATABASE_URL (direct Neon URL), SEED_ADMIN_EMAIL, and SEED_ADMIN_PASSWORD in your terminal, then:
+    npx prisma migrate deploy
+    npm run db:seed
+    ```
+- **Frontend (Vercel)**:
+  - `client/vercel.json` rewrites `/api/:path*` to `https://ledgerbridge-api-697t.onrender.com/api/:path*`.
+  - If Vercel's rewrite proxy times out during cold starts, set `VITE_API_BASE_URL=https://ledgerbridge-api-697t.onrender.com/api` in Vercel so the browser hits Render directly with the 60s login timeout.
+- **Required Production Environment Variables on Render**:
   - `NODE_ENV=production`
-  - `DATABASE_URL` (PostgreSQL connection string)
+  - `DATABASE_URL` (Neon pooled URL)
   - `JWT_ACCESS_SECRET` (random 32+ char secret)
-  - `FRONTEND_ORIGIN` (exact Vercel origin, e.g. `https://your-app.vercel.app`)
-  - `COOKIE_SECURE=true` (required in production; the server will not start without it)
-  - `COOKIE_SAME_SITE=none` (recommended for cross-site Vercel → Render cookies)
-  - `NOTIFICATION_PROVIDER` (`SIMULATOR` or `META`, plus Meta vars if using `META`)
+  - `FRONTEND_ORIGIN` (your exact Vercel origin, e.g. `https://your-app.vercel.app`)
+  - `COOKIE_SECURE=true` (server refuses to start in production without this)
+  - `COOKIE_SAME_SITE=none` (required for cross-site Vercel → Render cookies; server logs a warning if not `none`)
+  - `NOTIFICATION_PROVIDER` (`SIMULATOR` or `META`, plus `META_*` variables if `META`)
 
 ## 8. Known Limitations
 

@@ -5,6 +5,13 @@ import { useAuth } from '../../context/AuthContext'
 import OrganizationFilter from '../../components/OrganizationFilter'
 import { EmptyState, ErrorState, formatCurrency, formatDate, PageHeading, StatusPill } from '../../components/DataState'
 
+function getPlatformReconciliationError(requestError) {
+  if (requestError?.response?.status === 404) {
+    return 'Platform reconciliation endpoint (/api/platform/reconciliation) is missing on the connected backend. Deploy the latest server/ changes to Render (and run prisma migrate deploy) or restart your local API server.'
+  }
+  return getApiError(requestError)
+}
+
 export default function PlatformReconciliationPage() {
   const { user } = useAuth()
   const [data, setData] = useState(null)
@@ -39,7 +46,7 @@ export default function PlatformReconciliationPage() {
       const response = await fetchReconciliation()
       setData(response.data?.data || null)
     } catch (requestError) {
-      setError(getApiError(requestError))
+      setError(getPlatformReconciliationError(requestError))
     } finally {
       setLoading(false)
     }
@@ -52,7 +59,7 @@ export default function PlatformReconciliationPage() {
         if (active) setData(response.data?.data || null)
       })
       .catch((requestError) => {
-        if (active) setError(getApiError(requestError))
+        if (active) setError(getPlatformReconciliationError(requestError))
       })
       .finally(() => {
         if (active) setLoading(false)
@@ -84,7 +91,7 @@ export default function PlatformReconciliationPage() {
       link.remove()
       window.URL.revokeObjectURL(url)
     } catch (requestError) {
-      setError(getApiError(requestError))
+      setError(getPlatformReconciliationError(requestError))
     } finally {
       setExporting(false)
     }

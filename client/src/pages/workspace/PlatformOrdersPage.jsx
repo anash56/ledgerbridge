@@ -6,6 +6,13 @@ import Modal from '../../components/Modal'
 import OrganizationFilter from '../../components/OrganizationFilter'
 import { EmptyState, ErrorState, formatCurrency, formatDate, PageHeading, StatusPill } from '../../components/DataState'
 
+function getPlatformOrdersError(requestError) {
+  if (requestError?.response?.status === 404) {
+    return 'Platform orders endpoint (/api/platform/orders) is missing on the connected backend. Deploy the latest server/ changes to Render (and run prisma migrate deploy) or restart your local API server.'
+  }
+  return getApiError(requestError)
+}
+
 export default function PlatformOrdersPage() {
   const { user } = useAuth()
   const [orders, setOrders] = useState([])
@@ -42,7 +49,7 @@ export default function PlatformOrdersPage() {
       setOrders(response.data?.data?.orders || [])
       setPagination(response.data?.data?.pagination || { page, pages: 1, total: 0, limit: 20 })
     } catch (requestError) {
-      setError(getApiError(requestError))
+      setError(getPlatformOrdersError(requestError))
     } finally {
       setLoading(false)
     }
@@ -57,7 +64,7 @@ export default function PlatformOrdersPage() {
         setPagination(response.data?.data?.pagination || { page, pages: 1, total: 0, limit: 20 })
       })
       .catch((requestError) => {
-        if (active) setError(getApiError(requestError))
+        if (active) setError(getPlatformOrdersError(requestError))
       })
       .finally(() => {
         if (active) setLoading(false)
