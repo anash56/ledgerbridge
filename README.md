@@ -2,6 +2,8 @@
 
 LedgerBridge is a multi-tenant B2B order, invoicing, payment reconciliation, and WhatsApp notification platform built as a modular monolith with Node.js / Express 5, Prisma / PostgreSQL, and React / Vite.
 
+> The backend runs on a free tier, so the first request after a period of inactivity can take up to a minute while the server and database wake up.
+
 ## 1. Requirements Checklist
 
 | Requirement | Implementation |
@@ -60,7 +62,7 @@ flowchart LR
    cp server/.env.example server/.env
    cp client/.env.example client/.env.development
    ```
-   Edit `server/.env` and set your own local values for `JWT_ACCESS_SECRET` (at least 32 characters) and `SEED_ADMIN_PASSWORD` (at least 12 characters).
+   Edit `server/.env` and set `JWT_ACCESS_SECRET` (at least 32 characters), `SEED_ADMIN_EMAIL` and `SEED_ADMIN_PASSWORD` (at least 12 characters).
 
 4. **Run Prisma migrations and seed the database**:
    ```bash
@@ -68,6 +70,7 @@ flowchart LR
    npx prisma migrate deploy
    npm run db:seed
    ```
+   Run the migrations before starting the server. The notification worker needs the latest migration (it adds the `QUEUED` status).
 
 5. **Run the server and client**:
    ```bash
@@ -80,12 +83,15 @@ flowchart LR
    npm run dev
    ```
 
-## 4. Local Development Accounts & End-to-End Walkthrough
+## 4. Getting Started: Accounts & Walkthrough
 
-### Seeded Account (LOCAL DEVELOPMENT ONLY)
-`server/seed.js` seeds the 10 permissions and **one Platform Admin** account using the values configured in `server/.env`:
-- **Platform Admin**: `SEED_ADMIN_EMAIL` (default example in `.env.example`: `admin@ledgerbridge.local`) with the `SEED_ADMIN_PASSWORD` you set in `server/.env`.
-- **Customer Admin & Team Member**: `server/seed.js` does not hardcode or pre-seed tenant users; create them in steps 1–2 of the walkthrough below.
+### Accounts
+The app has no public sign-up page. Accounts are created like this:
+
+- **Platform Admin**: created by the seed script (`npm run db:seed`) from `SEED_ADMIN_EMAIL` and `SEED_ADMIN_PASSWORD` in `server/.env`. This is the first login.
+- **Customer Admin**: created by the Platform Admin when creating an organization (walkthrough step 1).
+- **Team Member**: created by the Customer Admin, who chooses their permissions (walkthrough step 2).
+
 
 ### End-to-End Walkthrough
 1. **Create an organization & Customer Admin**: Sign in as Platform Admin → open **Organizations** → **New organization** → enter organization name and initial Customer Admin details.
@@ -107,15 +113,18 @@ flowchart LR
 | `CUSTOMER_ADMIN` | Single organization | Full access to own organization's orders, invoices, payments, reconciliation, reports, notifications (including WhatsApp recipient setup), audit logs, and team/permission management. |
 | `TEAM_MEMBER` | Single organization | Granted a subset of assignable permissions by their Customer Admin (`ORDER_CREATE`, `ORDER_VIEW`, `ORDER_APPROVE`, `INVOICE_CREATE`, `INVOICE_VIEW`, `INVOICE_APPROVE`, `PAYMENT_RECORD`, `PAYMENT_VIEW`). Report endpoints enforce `ORDER_VIEW`, `INVOICE_VIEW`, and `PAYMENT_VIEW` per dataset. |
 
-Note: `TEAM_MANAGE` and `PERMISSION_MANAGE` exist in the `permissions` table (`server/seed.js`) for completeness, while `/api/team/*` routes enforce `CUSTOMER_ADMIN` role.
+Team and permission management is done by the Customer Admin role.
 
 ## 6. WhatsApp Integration (`SIMULATOR` vs `META`)
 
 LedgerBridge uses the `notifications` table as a durable outbox. Order/payment requests only insert a `QUEUED` row and trigger an immediate non-awaited worker tick; a background worker also polls every 3 seconds using `FOR UPDATE SKIP LOCKED` so slow external API calls never block user requests.
 
 ### Provider Modes
-- **`NOTIFICATION_PROVIDER=SIMULATOR`** (default for local/demo): Generates a `sim-<uuid>` message ID and sets status to `SIMULATED`. Customer Admins can manually simulate `DELIVERED`, `READ`, or `FAILED` states in the UI.
+- **`NOTIFICATION_PROVIDER=SIMULATOR`** (default, and used by the live demo): Generates a `sim-<uuid>` message ID and sets status to `SIMULATED`. Customer Admins can manually simulate `DELIVERED`, `READ`, or `FAILED` states in the UI.
 - **`NOTIFICATION_PROVIDER=META`**: Sends template messages to Meta WhatsApp Cloud API (`https://graph.facebook.com/<META_GRAPH_API_VERSION>/<META_WHATSAPP_PHONE_NUMBER_ID>/messages`).
+
+### Status of the Meta integration
+The Meta provider and the delivery webhook are implemented. During testing with Meta's test number, the API accepted the request and a signed status webhook was received and processed, but Meta marked the message as failed with error `131031` (Business Account locked), a restriction on the WhatsApp Business Account itself. For that reason the live demo runs in simulator mode. With an unrestricted account, setting `NOTIFICATION_PROVIDER=META` and the variables below turns on real sending without code changes.
 
 ### Required Environment Variables
 | Variable | Purpose |
@@ -144,25 +153,31 @@ LedgerBridge uses the `notifications` table as a durable outbox. Order/payment r
 
 ### Webhook & Delivery Confirmation
 - Configure Meta's webhook callback URL to `https://<your-api-domain>/api/webhooks/whatsapp` with verify token `META_WEBHOOK_VERIFY_TOKEN` and subscribe to the `messages` field.
-- **Important**: An HTTP `200` from Meta's `/messages` endpoint only indicates Meta accepted the request (`status = SENT`). Actual delivery (`DELIVERED`), read receipts (`READ`), and asynchronous failures (`FAILED`) are confirmed only via signed `POST /api/webhooks/whatsapp` callbacks verified against `META_APP_SECRET` and matched to `META_WHATSAPP_PHONE_NUMBER_ID`.
+- An HTTP `200` from Meta's `/messages` endpoint only means Meta accepted the request (`status = SENT`). Actual delivery (`DELIVERED`), read receipts (`READ`), and asynchronous failures (`FAILED`) are confirmed by signed `POST /api/webhooks/whatsapp` callbacks, verified against `META_APP_SECRET` and matched to `META_WHATSAPP_PHONE_NUMBER_ID`.
 
-## 7. Deployment Notes (Vercel + Render)
+## 7. Deployment Notes (Vercel + Render + Neon)
 
 - **Frontend (Vercel)**: Deploy `client/` as a Vite app. Set `VITE_API_BASE_URL` (or rely on `client/vercel.json` `/api/:path*` rewrites pointing to your Render backend URL).
 - **Backend (Render)**: Deploy `server/` with `npm run db:migrate:deploy && npm start` (or run `prisma migrate deploy` in the build/release command).
+- **Database (Neon)**: Use Neon's direct connection string (hostname without `-pooler`) when running migrations. To set up a new database, run these once from your machine:
+  ```bash
+  cd server
+  # set DATABASE_URL, SEED_ADMIN_EMAIL and SEED_ADMIN_PASSWORD for this terminal session, then:
+  npx prisma migrate deploy
+  npm run db:seed
+  ```
 - **Required Production Environment Variables (Server)**:
   - `NODE_ENV=production`
   - `DATABASE_URL` (PostgreSQL connection string)
   - `JWT_ACCESS_SECRET` (random 32+ char secret)
   - `FRONTEND_ORIGIN` (exact Vercel origin, e.g. `https://your-app.vercel.app`)
-  - `COOKIE_SECURE=true` (**enforced at startup** — `loadAuthConfig` refuses to boot in production if `COOKIE_SECURE` is not `'true'`)
-  - `COOKIE_SAME_SITE=none` (recommended for cross-site Vercel → Render cookies; server logs a startup warning in production if `COOKIE_SAME_SITE` is not `'none'`)
+  - `COOKIE_SECURE=true` (required in production; the server will not start without it)
+  - `COOKIE_SAME_SITE=none` (recommended for cross-site Vercel → Render cookies)
   - `NOTIFICATION_PROVIDER` (`SIMULATOR` or `META`, plus Meta vars if using `META`)
 
 ## 8. Known Limitations
 
-- **Single-process outbox worker**: The notification worker runs in-process inside the Node server using a 3-second poll + immediate tick. `FOR UPDATE SKIP LOCKED` makes multiple instances safe against duplicate sends, but there is no dead-letter queue UI beyond `attemptCount` + manual retry up to `NOTIFICATION_MAX_ATTEMPTS` (default `3`).
-- **Automated retry schedule**: Failed notifications require manual retry via `POST /api/notifications/:notificationId/retry` (no automatic exponential backoff scheduler yet).
-- **Single currency per transaction**: Orders and invoices default to `INR` without FX conversion; multi-currency reporting/reconciliation intentionally keeps totals grouped per currency rather than summing across currencies.
-- **Test suite uses mocked Prisma**: `server/test/*.test.js` runs deterministically with `node --test` using an in-memory Prisma harness so tests execute without requiring a live PostgreSQL instance; database migrations and raw SQL queries should still be verified against PostgreSQL before deployment.
-
+- **Single-process outbox worker**: The notification worker runs in-process inside the Node server using a 3-second poll + immediate tick. `FOR UPDATE SKIP LOCKED` keeps multiple instances from sending the same message twice, but there is no separate worker service or dead-letter queue UI beyond `attemptCount` + manual retry up to `NOTIFICATION_MAX_ATTEMPTS` (default `3`).
+- **Manual retries**: Failed notifications are retried via `POST /api/notifications/:notificationId/retry` (no automatic exponential backoff scheduler yet).
+- **Single currency per transaction**: Orders and invoices default to `INR` without FX conversion; multi-currency reporting/reconciliation keeps totals grouped per currency rather than summing across currencies.
+- **Tests**: `server/test/*.test.js` run with `node --test` against an in-memory Prisma harness, so they need no PostgreSQL instance. Database-specific behavior (migrations, row locks, `SKIP LOCKED`) is not covered by them.
