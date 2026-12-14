@@ -13,11 +13,14 @@ function createAuthController({ authService, authConfig }) {
   }
 
   async function login(req, res, next) {
+    const startedAt = Date.now();
     try {
       const credentials = loginSchema.parse(req.body);
       const session = await authService.login(credentials, metadata(req));
+      console.info(`[auth] login succeeded in ${Date.now() - startedAt}ms`);
       return sendSession(res, session);
     } catch (error) {
+      console.error(`[auth] login failed in ${Date.now() - startedAt}ms:`, error.code || error.message);
       return next(error);
     }
   }

@@ -1,5 +1,6 @@
 const { Prisma } = require('@prisma/client');
 const { HttpError } = require('../utils/http-error');
+const { createAuditMetadata } = require('./audit.service');
 
 const ORDER_INCLUDE = {
   items: { orderBy: { id: 'asc' } },
@@ -104,7 +105,17 @@ function createOrderService({ prisma, clock = () => new Date() }) {
           action: 'ORDER_CREATED',
           entityType: 'ORDER',
           entityId: order.id,
-          metadata: { orderNumber, totalAmount: calculated.totalAmount.toString(), itemCount: calculated.items.length },
+          metadata: createAuditMetadata({
+            after: {
+              orderNumber,
+              status: order.status,
+              subtotal: calculated.subtotal.toString(),
+              taxAmount: calculated.taxAmount.toString(),
+              totalAmount: calculated.totalAmount.toString(),
+              itemCount: calculated.items.length,
+              notes: order.notes,
+            },
+          }),
         },
       });
       return toPublicOrder(order);
@@ -159,24 +170,51 @@ function createOrderService({ prisma, clock = () => new Date() }) {
     const calculated = calculateOrder(currentItems, taxRate);
 
     return prisma.$transaction(async (tx) => {
-      const changed = await tx.order.update({
-        where: { id: existing.id },
+      const updated = await tx.order.updateMany({
+        where: { id: existing.id, organizationId: actor.organizationId, status: 'PENDING' },
         data: {
           subtotal: calculated.subtotal,
           taxAmount: calculated.taxAmount,
           totalAmount: calculated.totalAmount,
           ...(input.notes !== undefined ? { notes: input.notes } : {}),
-          ...(input.items ? {
-            items: {
-              deleteMany: {},
-              create: calculated.items,
-            },
-          } : {}),
         },
+      });
+      if (updated.count !== 1) {
+        throw new HttpError(409, 'Only pending orders can be edited.', 'ORDER_NOT_EDITABLE');
+      }
+      if (input.items) {
+        await tx.orderItem.deleteMany({ where: { orderId: existing.id } });
+        await tx.orderItem.createMany({
+          data: calculated.items.map((item) => ({ ...item, orderId: existing.id })),
+        });
+      }
+      const changed = await tx.order.findFirst({
+        where: { id: existing.id, organizationId: actor.organizationId },
         include: ORDER_INCLUDE,
       });
       await tx.auditLog.create({
-        data: { organizationId: actor.organizationId, actorId: actor.id, action: 'ORDER_UPDATED', entityType: 'ORDER', entityId: existing.id, metadata: { fields: Object.keys(input) } },
+        data: {
+          organizationId: actor.organizationId,
+          actorId: actor.id,
+          action: 'ORDER_UPDATED',
+          entityType: 'ORDER',
+          entityId: existing.id,
+          metadata: createAuditMetadata({
+            before: {
+              subtotal: existing.subtotal.toString(),
+              taxAmount: existing.taxAmount.toString(),
+              totalAmount: existing.totalAmount.toString(),
+              notes: existing.notes ?? null,
+            },
+            after: {
+              subtotal: changed.subtotal.toString(),
+              taxAmount: changed.taxAmount.toString(),
+              totalAmount: changed.totalAmount.toString(),
+              notes: changed.notes ?? null,
+              itemCount: changed.items?.length ?? calculated.items.length,
+            },
+          }),
+        },
       });
       return toPublicOrder(changed);
     });
@@ -202,7 +240,21 @@ function createOrderService({ prisma, clock = () => new Date() }) {
           action: decision === 'APPROVE' ? 'ORDER_APPROVED' : 'ORDER_REJECTED',
           entityType: 'ORDER',
           entityId: existing.id,
-          metadata: { orderNumber: existing.orderNumber, reason: reason || null },
+          metadata: createAuditMetadata({
+            before: {
+              orderNumber: existing.orderNumber,
+              status: existing.status,
+              approvedById: existing.approvedById ?? null,
+              approvedAt: existing.approvedAt ?? null,
+            },
+            after: {
+              orderNumber: updated.orderNumber,
+              status: updated.status,
+              approvedById: updated.approvedById ?? null,
+              approvedAt: updated.approvedAt ?? null,
+              reason: reason || null,
+            },
+          }),
         },
       });
       return toPublicOrder(updated);

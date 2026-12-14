@@ -7,6 +7,22 @@ import { api, getApiError } from '../../services/api'
 import { useAuth } from '../../context/AuthContext'
 import { getRole } from '../../utils/access'
 
+function formatMetadataBlock(value) {
+  if (value === undefined) return '—'
+  if (value === null) return 'null'
+  if (typeof value === 'string') return value
+  return JSON.stringify(value, null, 2)
+}
+
+function summarizeChange(metadata) {
+  if (!metadata || typeof metadata !== 'object') return '—'
+  const hasBefore = Object.prototype.hasOwnProperty.call(metadata, 'before')
+  const hasAfter = Object.prototype.hasOwnProperty.call(metadata, 'after')
+  if (hasBefore && hasAfter) return 'Before / After'
+  if (hasAfter) return 'Created (After)'
+  return 'Metadata'
+}
+
 export default function AuditPage() {
   const { user } = useAuth()
   const isPlatformAdmin = getRole(user) === 'PLATFORM_ADMIN'
@@ -54,19 +70,27 @@ export default function AuditPage() {
         <label className="filter-control"><span>To</span><input className="field-select" type="date" min={from || undefined} value={to} onChange={(event) => { setTo(event.target.value); setPage(1) }}/></label>
       </div>
       <div className="notification-list-caption"><span><Activity size={15}/> {pagination.total.toLocaleString('en-IN')} audit entries</span><span>{isPlatformAdmin ? 'Platform-wide access' : user?.organization?.name || 'Organization-scoped'}</span></div>
-      {loading ? <div className="table-loading">Loading audit history…</div> : logs.length ? <div className="table-scroll"><table><thead><tr><th>Timestamp</th><th>Actor</th><th>Organization</th><th>Action</th><th>Entity</th><th>IP address</th><th>Details</th></tr></thead><tbody>{logs.map((log) => <tr key={log.id}>
+      {loading ? <div className="table-loading">Loading audit history…</div> : logs.length ? <div className="table-scroll"><table><thead><tr><th>Timestamp</th><th>Actor</th><th>Organization</th><th>Action</th><th>Entity</th><th>IP address</th><th>Change</th><th>Details</th></tr></thead><tbody>{logs.map((log) => <tr key={log.id}>
         <td>{new Date(log.createdAt).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' })}</td>
         <td>{log.actor?.name || 'System'}<small>{log.actor?.email || ''}</small></td>
         <td>{log.organization?.name || 'Platform'}</td><td><strong>{log.action}</strong></td>
         <td>{log.entityType}<small>{log.entityId || '—'}</small></td><td>{log.ipAddress || '—'}</td>
-        <td><button className="table-action" onClick={() => setSelected(log)}>View metadata</button></td>
+        <td>{summarizeChange(log.metadata)}</td>
+        <td><button className="table-action" onClick={() => setSelected(log)}>View before / after</button></td>
       </tr>)}</tbody></table></div> : <EmptyState title="No audit events found" description="Try broadening the filters. Changes recorded by the application will appear here."/>}
       <div className="table-footer org-table-footer"><span>Page {pagination.page} of {Math.max(1, pagination.pages)}</span><div className="table-actions"><button className="table-action" disabled={page <= 1 || loading} onClick={() => setPage((value) => value - 1)}>Previous</button><button className="table-action" disabled={page >= pagination.pages || loading} onClick={() => setPage((value) => value + 1)}>Next</button></div></div>
     </section>
     {selected && <Modal title={`${selected.action} · ${selected.entityType}`} onClose={() => setSelected(null)} wide>
       <div className="detail-meta"><span>{new Date(selected.createdAt).toLocaleString('en-IN')}</span><span>Actor: {selected.actor?.name || 'System'}</span><span>Organization: {selected.organization?.name || 'Platform'}</span></div>
       <div className="notification-detail-grid"><div><span>Entity ID</span><strong>{selected.entityId || '—'}</strong></div><div><span>Actor email</span><strong>{selected.actor?.email || '—'}</strong></div><div><span>IP address</span><strong>{selected.ipAddress || '—'}</strong></div><div><span>Audit ID</span><strong>{selected.id}</strong></div></div>
-      <div className="notification-message"><span>Metadata</span><pre>{JSON.stringify(selected.metadata || {}, null, 2)}</pre></div>
+      {(selected.metadata?.before !== undefined || selected.metadata?.after !== undefined) ? (
+        <div className="notification-detail-grid">
+          <div className="notification-message"><span>Before</span><pre>{formatMetadataBlock(selected.metadata?.before)}</pre></div>
+          <div className="notification-message"><span>After</span><pre>{formatMetadataBlock(selected.metadata?.after)}</pre></div>
+        </div>
+      ) : (
+        <div className="notification-message"><span>Metadata</span><pre>{JSON.stringify(selected.metadata || {}, null, 2)}</pre></div>
+      )}
       <div className="modal-actions"><button className="button button-secondary" onClick={() => setSelected(null)}>Close</button></div>
     </Modal>}
   </div>

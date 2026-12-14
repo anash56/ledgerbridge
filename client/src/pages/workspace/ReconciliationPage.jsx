@@ -238,9 +238,10 @@ export default function ReconciliationPage() {
                   <th>Invoice</th>
                   <th>Order</th>
                   <th>Due date</th>
-                  <th>Invoice amount</th>
+                  <th>Ordered</th>
+                  <th>Invoiced</th>
                   <th>Paid</th>
-                  <th>Outstanding</th>
+                  <th>Balance Due</th>
                   <th>Status</th>
                 </tr>
               </thead>
@@ -257,7 +258,11 @@ export default function ReconciliationPage() {
                     <td>{formatDate(row.dueDate)}</td>
 
                     <td>
-                      {formatCurrency(row.invoiceAmount, row.currency)}
+                      {formatCurrency(row.orderedAmount ?? row.invoicedAmount ?? row.invoiceAmount, row.currency)}
+                    </td>
+
+                    <td>
+                      {formatCurrency(row.invoicedAmount ?? row.invoiceAmount, row.currency)}
                     </td>
 
                     <td>
@@ -266,7 +271,7 @@ export default function ReconciliationPage() {
 
                     <td className="amount-cell">
                       {formatCurrency(
-                        row.outstandingAmount,
+                        row.balanceDue ?? row.outstandingAmount,
                         row.currency
                       )}
                     </td>

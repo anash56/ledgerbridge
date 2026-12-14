@@ -1,5 +1,6 @@
 const { Prisma } = require('@prisma/client');
 const { HttpError } = require('../utils/http-error');
+const { createAuditMetadata } = require('./audit.service');
 
 const INVOICE_INCLUDE = {
   items: { orderBy: { id: 'asc' } },
@@ -102,7 +103,16 @@ function createInvoiceService({ prisma, clock = () => new Date() }) {
             action: 'INVOICE_CREATED',
             entityType: 'INVOICE',
             entityId: invoice.id,
-            metadata: { invoiceNumber, orderId: order.id, orderNumber: order.orderNumber, totalAmount: order.totalAmount.toString() },
+            metadata: createAuditMetadata({
+              after: {
+                invoiceNumber,
+                orderId: order.id,
+                orderNumber: order.orderNumber,
+                status: invoice.status,
+                totalAmount: order.totalAmount.toString(),
+                dueDate: invoice.dueDate,
+              },
+            }),
           },
         });
         return toPublicInvoice(invoice);
@@ -159,7 +169,7 @@ function createInvoiceService({ prisma, clock = () => new Date() }) {
     const result = await prisma.$transaction(async (tx) => {
       const existing = await tx.invoice.findFirst({
         where: { id: invoiceId, organizationId: actor.organizationId },
-        select: { id: true, status: true },
+        select: { id: true, invoiceNumber: true, status: true, dueDate: true },
       });
       if (!existing) throw new HttpError(404, 'Invoice not found.', 'INVOICE_NOT_FOUND');
       if (existing.status !== 'DRAFT') throw new HttpError(409, 'Only draft invoices can be edited.', 'INVOICE_NOT_EDITABLE');
@@ -170,7 +180,17 @@ function createInvoiceService({ prisma, clock = () => new Date() }) {
       if (changed.count !== 1) throw new HttpError(409, 'Invoice is no longer editable.', 'INVOICE_NOT_EDITABLE');
       const invoice = await tx.invoice.findFirst({ where: { id: existing.id, organizationId: actor.organizationId }, include: INVOICE_INCLUDE });
       await tx.auditLog.create({
-        data: { organizationId: actor.organizationId, actorId: actor.id, action: 'INVOICE_UPDATED', entityType: 'INVOICE', entityId: existing.id, metadata: { fields: Object.keys(input) } },
+        data: {
+          organizationId: actor.organizationId,
+          actorId: actor.id,
+          action: 'INVOICE_UPDATED',
+          entityType: 'INVOICE',
+          entityId: existing.id,
+          metadata: createAuditMetadata({
+            before: { invoiceNumber: existing.invoiceNumber, status: existing.status, dueDate: existing.dueDate ?? null },
+            after: { invoiceNumber: invoice.invoiceNumber, status: invoice.status, dueDate: invoice.dueDate ?? null },
+          }),
+        },
       });
       return invoice;
     });
@@ -182,7 +202,7 @@ function createInvoiceService({ prisma, clock = () => new Date() }) {
     const result = await prisma.$transaction(async (tx) => {
       const existing = await tx.invoice.findFirst({
         where: { id: invoiceId, organizationId: actor.organizationId },
-        select: { id: true, invoiceNumber: true, status: true },
+        select: { id: true, invoiceNumber: true, status: true, approvedById: true, approvedAt: true },
       });
       if (!existing) throw new HttpError(404, 'Invoice not found.', 'INVOICE_NOT_FOUND');
       if (existing.status !== 'DRAFT') throw new HttpError(409, 'Only draft invoices can be approved.', 'INVOICE_NOT_DRAFT');
@@ -193,7 +213,17 @@ function createInvoiceService({ prisma, clock = () => new Date() }) {
       if (changed.count !== 1) throw new HttpError(409, 'Invoice is no longer in draft status.', 'INVOICE_NOT_DRAFT');
       const invoice = await tx.invoice.findFirst({ where: { id: existing.id, organizationId: actor.organizationId }, include: INVOICE_INCLUDE });
       await tx.auditLog.create({
-        data: { organizationId: actor.organizationId, actorId: actor.id, action: 'INVOICE_APPROVED', entityType: 'INVOICE', entityId: existing.id, metadata: { invoiceNumber: existing.invoiceNumber } },
+        data: {
+          organizationId: actor.organizationId,
+          actorId: actor.id,
+          action: 'INVOICE_APPROVED',
+          entityType: 'INVOICE',
+          entityId: existing.id,
+          metadata: createAuditMetadata({
+            before: { invoiceNumber: existing.invoiceNumber, status: existing.status, approvedById: existing.approvedById ?? null, approvedAt: existing.approvedAt ?? null },
+            after: { invoiceNumber: invoice.invoiceNumber, status: invoice.status, approvedById: invoice.approvedById ?? null, approvedAt: invoice.approvedAt ?? null },
+          }),
+        },
       });
       return invoice;
     });

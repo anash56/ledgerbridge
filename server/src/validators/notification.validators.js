@@ -3,7 +3,7 @@ const { z } = require('zod');
 const notificationIdSchema = z.string().uuid();
 const notificationListQuerySchema = z.object({
   organizationId: z.string().uuid().optional(),
-  status: z.enum(['PENDING', 'SIMULATED', 'SENT', 'DELIVERED', 'READ', 'FAILED']).optional(),
+  status: z.enum(['QUEUED', 'PENDING', 'SIMULATED', 'SENT', 'DELIVERED', 'READ', 'FAILED']).optional(),
   eventType: z.string().trim().min(1).max(80).optional(),
   from: z.coerce.date().optional(),
   to: z.coerce.date().optional(),

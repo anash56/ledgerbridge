@@ -10,6 +10,8 @@ import PaymentsPage from './pages/workspace/PaymentsPage'
 import ReconciliationPage from './pages/workspace/ReconciliationPage'
 import TeamPage from './pages/workspace/TeamPage'
 import OrganizationsPage from './pages/workspace/OrganizationsPage'
+import PlatformOrdersPage from './pages/workspace/PlatformOrdersPage'
+import PlatformReconciliationPage from './pages/workspace/PlatformReconciliationPage'
 import ReportsPage from './pages/workspace/ReportsPage'
 import NotificationsPage from './pages/workspace/NotificationsPage'
 import AuditPage from './pages/workspace/AuditPage'
@@ -23,6 +25,8 @@ export default function App() {
         <Route path="/dashboard" element={<DashboardPage/>}/>
         <Route element={<AccessRoute roles={['PLATFORM_ADMIN']}/> }>
           <Route path="/organizations" element={<OrganizationsPage/>}/>
+          <Route path="/platform/orders" element={<PlatformOrdersPage/>}/>
+          <Route path="/platform/reconciliation" element={<PlatformReconciliationPage/>}/>
         </Route>
         <Route element={<AccessRoute roles={['CUSTOMER_ADMIN', 'TEAM_MEMBER']} permissions={['ORDER_VIEW']}/> }>
           <Route path="/orders" element={<OrdersPage/>}/>
@@ -37,7 +41,7 @@ export default function App() {
         <Route element={<AccessRoute roles={['CUSTOMER_ADMIN']}/> }>
           <Route path="/team" element={<TeamPage/>}/>
         </Route>
-        <Route element={<AccessRoute roles={['PLATFORM_ADMIN', 'CUSTOMER_ADMIN', 'TEAM_MEMBER']} permissions={['ORDER_VIEW']}/> }>
+        <Route element={<AccessRoute roles={['PLATFORM_ADMIN', 'CUSTOMER_ADMIN', 'TEAM_MEMBER']} anyPermissions={['ORDER_VIEW', 'INVOICE_VIEW', 'PAYMENT_VIEW']}/> }>
           <Route path="/reports" element={<ReportsPage/>}/>
         </Route>
         <Route element={<AccessRoute roles={['PLATFORM_ADMIN', 'CUSTOMER_ADMIN']}/> }>

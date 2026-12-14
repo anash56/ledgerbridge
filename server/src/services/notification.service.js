@@ -1,7 +1,11 @@
+const { Prisma } = require('@prisma/client');
 const { HttpError } = require('../utils/http-error');
+const { createAuditMetadata } = require('./audit.service');
 
-const STATUS_RANK = Object.freeze({ PENDING: 0, SIMULATED: 1, SENT: 1, DELIVERED: 2, READ: 3, FAILED: 4 });
+const STATUS_RANK = Object.freeze({ QUEUED: 0, PENDING: 0, SIMULATED: 1, SENT: 1, DELIVERED: 2, READ: 3, FAILED: 4 });
 const DEFAULT_MAX_ATTEMPTS = 3;
+const DEFAULT_WORKER_INTERVAL_MS = 3000;
+const DEFAULT_WORKER_BATCH_SIZE = 10;
 
 function createNotificationService({
   prisma,
@@ -35,7 +39,7 @@ function createNotificationService({
           status: resultStatus,
           providerMessageId: result.providerMessageId,
           attemptCount: { increment: 1 },
-          ...(resultStatus === 'SENT' ? { sentAt: current.sentAt || clock() } : {}),
+          ...((resultStatus === 'SENT' || resultStatus === 'SIMULATED') ? { sentAt: current.sentAt || clock() } : {}),
           errorMessage: null,
         },
       });
@@ -80,45 +84,157 @@ function createNotificationService({
     return prisma.notification.findUnique({ where: { id } });
   }
 
-  async function createAndDispatch({ organizationId, eventType, message, templateName, templateParameters = [], recipient }) {
+  async function createOutboxRecord({ organizationId, eventType, message, templateName, templateParameters = [], recipient, status }) {
     const destination = recipient || await prisma.organization.findUnique({
       where: { id: organizationId }, select: { whatsappPhoneNumber: true },
     }).then((row) => row?.whatsappPhoneNumber || null);
-    const notification = await prisma.notification.create({
+    if (!destination) {
+      return prisma.notification.create({
+        data: {
+          organizationId,
+          eventType,
+          recipient: 'UNCONFIGURED',
+          message,
+          provider: provider.name,
+          status: 'FAILED',
+          payload: {
+            templateName,
+            templateParameters: templateParameters.map(String),
+            language: process.env.META_WHATSAPP_TEMPLATE_LANGUAGE || 'en_US',
+          },
+          errorMessage: 'WhatsApp recipient is not configured for this organization.',
+        },
+      });
+    }
+    return prisma.notification.create({
       data: {
         organizationId,
         eventType,
-        recipient: destination || 'UNCONFIGURED',
+        recipient: destination,
         message,
         provider: provider.name,
-        status: 'PENDING',
+        status,
         payload: {
           templateName,
           templateParameters: templateParameters.map(String),
           language: process.env.META_WHATSAPP_TEMPLATE_LANGUAGE || 'en_US',
         },
-        ...(destination ? {} : { errorMessage: 'WhatsApp recipient is not configured for this organization.' }),
       },
     });
-    if (!destination) {
-      return prisma.notification.update({ where: { id: notification.id }, data: { status: 'FAILED' } });
-    }
+  }
+
+  async function createAndDispatch(params) {
+    const notification = await createOutboxRecord({ ...params, status: 'PENDING' });
+    if (notification.status === 'FAILED') return notification;
     return dispatch(notification);
+  }
+
+  async function claimQueuedNotifications(batchSize = DEFAULT_WORKER_BATCH_SIZE) {
+    const now = clock();
+    if (typeof prisma.$queryRaw === 'function') {
+      return prisma.$queryRaw(Prisma.sql`
+        WITH next_rows AS (
+          SELECT "id"
+          FROM "notifications"
+          WHERE "status" = 'QUEUED'::"NotificationStatus"
+          ORDER BY "created_at" ASC, "id" ASC
+          LIMIT ${batchSize}
+          FOR UPDATE SKIP LOCKED
+        )
+        UPDATE "notifications" n
+        SET "status" = 'PENDING'::"NotificationStatus", "updated_at" = ${now}
+        FROM next_rows
+        WHERE n."id" = next_rows."id"
+        RETURNING
+          n."id",
+          n."organization_id" AS "organizationId",
+          n."event_type" AS "eventType",
+          n."recipient",
+          n."message",
+          n."provider",
+          n."status",
+          n."provider_message_id" AS "providerMessageId",
+          n."error_message" AS "errorMessage",
+          n."payload",
+          n."attempt_count" AS "attemptCount",
+          n."sent_at" AS "sentAt",
+          n."delivered_at" AS "deliveredAt",
+          n."read_at" AS "readAt",
+          n."created_at" AS "createdAt",
+          n."updated_at" AS "updatedAt"
+      `);
+    }
+
+    const candidates = await prisma.notification.findMany({
+      where: { status: 'QUEUED' },
+      orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+      take: batchSize,
+    });
+    const claimed = [];
+    for (const candidate of candidates) {
+      const updated = await prisma.notification.updateMany({
+        where: { id: candidate.id, status: 'QUEUED' },
+        data: { status: 'PENDING', updatedAt: now },
+      });
+      if (updated.count === 1) {
+        claimed.push({ ...candidate, status: 'PENDING', updatedAt: now });
+      }
+    }
+    return claimed;
+  }
+
+  async function processOutboxOnce({ batchSize = DEFAULT_WORKER_BATCH_SIZE } = {}) {
+    const claimed = await claimQueuedNotifications(batchSize);
+    if (!claimed.length) return [];
+    return Promise.all(claimed.map((notification) => dispatch(notification)));
+  }
+
+  function triggerImmediateTick() {
+    // Non-awaited background tick so queued notifications dispatch promptly without delaying the HTTP response.
+    setImmediate(() => {
+      processOutboxOnce().catch((error) => {
+        logger.error?.('Notification outbox immediate tick failed', { error: error.message });
+      });
+    });
+  }
+
+  function startWorker({ intervalMs = DEFAULT_WORKER_INTERVAL_MS, batchSize = DEFAULT_WORKER_BATCH_SIZE } = {}) {
+    const run = () => {
+      processOutboxOnce({ batchSize }).catch((error) => {
+        logger.error?.('Notification outbox worker poll failed', { error: error.message });
+      });
+    };
+    const timer = setInterval(run, intervalMs);
+    timer.unref?.();
+    run();
+    return {
+      stop() {
+        clearInterval(timer);
+      },
+    };
+  }
+
+  async function enqueueNotification(params) {
+    const notification = await createOutboxRecord({ ...params, status: 'QUEUED' });
+    if (notification.status === 'QUEUED') {
+      triggerImmediateTick();
+    }
+    return notification;
   }
 
   async function notifyOrderCreated({ organizationId, orderNumber, totalAmount, currency = 'INR' }) {
     const message = `LedgerBridge: Order ${orderNumber} has been placed. Total: ${currency} ${totalAmount}. Status: Pending.`;
-    return createAndDispatch({ organizationId, eventType: 'ORDER_PLACED', message, templateName: process.env.META_ORDER_TEMPLATE_NAME || 'ledgerbridge_order_update', templateParameters: ['Order placed', orderNumber, `${currency} ${totalAmount}`, 'Pending'] });
+    return enqueueNotification({ organizationId, eventType: 'ORDER_PLACED', message, templateName: process.env.META_ORDER_TEMPLATE_NAME || 'ledgerbridge_order_update', templateParameters: ['Order placed', orderNumber, `${currency} ${totalAmount}`, 'Pending'] });
   }
 
   async function notifyOrderApproved({ organizationId, orderNumber, totalAmount, currency = 'INR' }) {
     const message = `LedgerBridge: Order ${orderNumber} has been approved. Total: ${currency} ${totalAmount}.`;
-    return createAndDispatch({ organizationId, eventType: 'ORDER_APPROVED', message, templateName: process.env.META_ORDER_TEMPLATE_NAME || 'ledgerbridge_order_update', templateParameters: ['Order approved', orderNumber, `${currency} ${totalAmount}`, 'Approved'] });
+    return enqueueNotification({ organizationId, eventType: 'ORDER_APPROVED', message, templateName: process.env.META_ORDER_TEMPLATE_NAME || 'ledgerbridge_order_update', templateParameters: ['Order approved', orderNumber, `${currency} ${totalAmount}`, 'Approved'] });
   }
 
   async function notifyPaymentRecorded({ organizationId, invoiceNumber, amount, currency = 'INR', mode, reference }) {
     const message = `LedgerBridge: Payment of ${currency} ${amount} recorded for invoice ${invoiceNumber} via ${mode}${reference ? ` (Ref: ${reference})` : ''}.`;
-    return createAndDispatch({ organizationId, eventType: 'PAYMENT_RECORDED', message, templateName: process.env.META_PAYMENT_TEMPLATE_NAME || 'ledgerbridge_payment_recorded', templateParameters: [invoiceNumber, `${currency} ${amount}`, mode, reference || 'Not provided'] });
+    return enqueueNotification({ organizationId, eventType: 'PAYMENT_RECORDED', message, templateName: process.env.META_PAYMENT_TEMPLATE_NAME || 'ledgerbridge_payment_recorded', templateParameters: [invoiceNumber, `${currency} ${amount}`, mode, reference || 'Not provided'] });
   }
 
   async function list(actor, filters) {
@@ -157,8 +273,9 @@ function createNotificationService({
   async function setRecipient(actor, phoneNumber) {
     if (actor.role !== 'CUSTOMER_ADMIN' || !actor.organizationId) throw new HttpError(403, 'Only the Customer Admin can configure the WhatsApp recipient.', 'FORBIDDEN');
     return prisma.$transaction(async (tx) => {
+      const previous = await tx.organization.findUnique({ where: { id: actor.organizationId }, select: { whatsappPhoneNumber: true } });
       const organization = await tx.organization.update({ where: { id: actor.organizationId }, data: { whatsappPhoneNumber: phoneNumber }, select: { id: true, name: true, whatsappPhoneNumber: true } });
-      await tx.auditLog.create({ data: { organizationId: actor.organizationId, actorId: actor.id, action: 'WHATSAPP_RECIPIENT_UPDATED', entityType: 'ORGANIZATION', entityId: actor.organizationId, metadata: { phoneNumber } } });
+      await tx.auditLog.create({ data: { organizationId: actor.organizationId, actorId: actor.id, action: 'WHATSAPP_RECIPIENT_UPDATED', entityType: 'ORGANIZATION', entityId: actor.organizationId, metadata: createAuditMetadata({ before: { whatsappPhoneNumber: previous?.whatsappPhoneNumber ?? null }, after: { whatsappPhoneNumber: organization.whatsappPhoneNumber } }) } });
       return organization;
     });
   }
@@ -236,7 +353,7 @@ function createNotificationService({
     return prisma.organization.findUnique({ where: { id: actor.organizationId }, select: { id: true, name: true, whatsappPhoneNumber: true } });
   }
 
-  return { notifyOrderCreated, notifyOrderApproved, notifyPaymentRecorded, list, get, setRecipient, retry, simulatorTest, updateSimulatorStatus, applyMetaStatuses, getRecipient, getCapabilities };
+  return { notifyOrderCreated, notifyOrderApproved, notifyPaymentRecorded, processOutboxOnce, startWorker, list, get, setRecipient, retry, simulatorTest, updateSimulatorStatus, applyMetaStatuses, getRecipient, getCapabilities };
 }
 
 module.exports = { createNotificationService, STATUS_RANK, DEFAULT_MAX_ATTEMPTS };

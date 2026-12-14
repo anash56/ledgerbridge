@@ -22,7 +22,7 @@ export function AuthProvider({ children }) {
   useEffect(() => { restoreSession() }, [restoreSession])
 
   const login = useCallback(async (credentials) => {
-    const response = await api.post('/auth/login', credentials)
+    const response = await api.post('/auth/login', credentials, { timeout: 60000, _retryOnColdStart: true })
     const nextUser = response.data?.data?.user
     if (!nextUser) throw new Error('The server returned an invalid login response.')
     setUser(nextUser)

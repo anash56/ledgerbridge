@@ -17,3 +17,11 @@ export function canAccess(user, required = []) {
   const permissions = new Set(getPermissions(user))
   return required.every((permission) => permissions.has(permission))
 }
+
+export function canAccessAny(user, required = []) {
+  if (!required.length) return true
+  const role = getRole(user)
+  if (role === 'PLATFORM_ADMIN' || role === 'CUSTOMER_ADMIN') return true
+  const permissions = new Set(getPermissions(user))
+  return required.some((permission) => permissions.has(permission))
+}

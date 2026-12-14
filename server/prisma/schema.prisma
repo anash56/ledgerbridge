@@ -41,6 +41,7 @@ enum PaymentMode {
   CASH
 }
 enum NotificationStatus {
+  QUEUED
   PENDING
   SIMULATED
   SENT

@@ -9,6 +9,7 @@ function createReportingRouter({ authService, reportingService }) {
   router.use(authenticate);
   router.get('/dashboard', controller.dashboard);
   router.get('/analytics', controller.analytics);
+  router.get('/users', controller.users);
   router.get('/transactions', controller.search);
   router.get('/transactions/export.csv', controller.exportCsv);
   return router;

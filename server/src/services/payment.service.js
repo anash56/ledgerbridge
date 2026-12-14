@@ -1,5 +1,6 @@
 const { Prisma } = require('@prisma/client');
 const { HttpError } = require('../utils/http-error');
+const { createAuditMetadata } = require('./audit.service');
 
 const PAYMENT_INCLUDE = {
   invoice: {
@@ -137,15 +138,17 @@ function createPaymentService({ prisma, clock = () => new Date() }) {
             action: 'PAYMENT_RECORDED',
             entityType: 'PAYMENT',
             entityId: payment.id,
-            metadata: {
-              invoiceId: invoice.id,
-              invoiceNumber: invoice.invoiceNumber,
-              amount: amount.toString(),
-              mode: input.mode,
-              reference,
-              totalPaid: newPaid.toString(),
-              outstandingBalance: invoice.totalAmount.minus(newPaid).toString(),
-            },
+            metadata: createAuditMetadata({
+              after: {
+                invoiceId: invoice.id,
+                invoiceNumber: invoice.invoiceNumber,
+                amount: amount.toString(),
+                mode: input.mode,
+                reference,
+                totalPaid: newPaid.toString(),
+                outstandingBalance: invoice.totalAmount.minus(newPaid).toString(),
+              },
+            }),
           },
         });
 
@@ -226,7 +229,7 @@ function createPaymentService({ prisma, clock = () => new Date() }) {
       where,
       include: {
         payments: { where: { organizationId: actor.organizationId }, select: { amount: true } },
-        order: { select: { id: true, orderNumber: true } },
+        order: { select: { id: true, orderNumber: true, totalAmount: true } },
       },
       orderBy: [{ dueDate: 'asc' }, { createdAt: 'desc' }],
     });
@@ -237,14 +240,18 @@ function createPaymentService({ prisma, clock = () => new Date() }) {
         new Prisma.Decimal(0),
       );
       const balance = invoice.totalAmount.minus(paid);
+      const ordered = invoice.order?.totalAmount ?? invoice.totalAmount;
       return {
         invoiceId: invoice.id,
         invoiceNumber: invoice.invoiceNumber,
         orderId: invoice.order.id,
         orderNumber: invoice.order.orderNumber,
         currency: invoice.currency,
+        orderedAmount: ordered.toString(),
+        invoicedAmount: invoice.totalAmount.toString(),
         invoiceAmount: invoice.totalAmount.toString(),
         paidAmount: paid.toString(),
+        balanceDue: balance.toString(),
         outstandingAmount: balance.toString(),
         paymentStatus: paymentState(invoice.totalAmount, paid),
         dueDate: invoice.dueDate,
@@ -300,7 +307,7 @@ function createPaymentService({ prisma, clock = () => new Date() }) {
 
   async function exportReconciliation(actor, filters) {
     const rows = await buildReconciliationRows(actor, filters);
-    const columns = ['invoiceId', 'invoiceNumber', 'orderId', 'orderNumber', 'dueDate', 'currency', 'invoiceAmount', 'paidAmount', 'outstandingAmount', 'paymentStatus'];
+    const columns = ['invoiceId', 'invoiceNumber', 'orderId', 'orderNumber', 'dueDate', 'currency', 'orderedAmount', 'invoiceAmount', 'invoicedAmount', 'paidAmount', 'balanceDue', 'outstandingAmount', 'paymentStatus'];
     const csv = [columns.join(','), ...rows.map((row) => columns.map((column) => csvCell(row[column])).join(','))].join('\r\n');
     const datePart = (value) => value ? new Date(value).toISOString().slice(0, 10) : 'all';
     return {

@@ -1,5 +1,32 @@
 const { HttpError } = require('../utils/http-error');
 
+const SENSITIVE_KEY_PATTERN = /(password|hash|token|secret|authorization|cookie)/i;
+
+function sanitizeAuditValue(value) {
+  if (value === null || value === undefined) return value;
+  if (Array.isArray(value)) return value.map(sanitizeAuditValue);
+  if (value instanceof Date) return value.toISOString();
+  if (typeof value === 'object') {
+    if (typeof value.toFixed === 'function' && typeof value.isFinite === 'function') {
+      return value.toString();
+    }
+    const clean = {};
+    for (const [key, val] of Object.entries(value)) {
+      if (SENSITIVE_KEY_PATTERN.test(key)) continue;
+      clean[key] = sanitizeAuditValue(val);
+    }
+    return clean;
+  }
+  return value;
+}
+
+function createAuditMetadata({ before, after } = {}) {
+  const metadata = {};
+  if (before !== undefined) metadata.before = sanitizeAuditValue(before);
+  if (after !== undefined) metadata.after = sanitizeAuditValue(after);
+  return metadata;
+}
+
 function createAuditService({ prisma }) {
   async function list(actor, filters) {
     if (!actor || !['PLATFORM_ADMIN', 'CUSTOMER_ADMIN'].includes(actor.role)) throw new HttpError(403, 'Only Platform Admins and Customer Admins can view audit history.', 'FORBIDDEN');
@@ -38,4 +65,4 @@ function createAuditService({ prisma }) {
   return { list };
 }
 
-module.exports = { createAuditService };
+module.exports = { createAuditService, createAuditMetadata, sanitizeAuditValue };

@@ -10,12 +10,25 @@ const authEnvironmentSchema = z.object({
   FRONTEND_ORIGIN: z.string().url().default('http://localhost:5173'),
 });
 
-function loadAuthConfig(source = process.env) {
+function loadAuthConfig(source = process.env, { logger = console } = {}) {
   const parsed = authEnvironmentSchema.safeParse(source);
   if (!parsed.success) {
     const details = parsed.error.issues.map((issue) => `${issue.path.join('.')}: ${issue.message}`).join('\n');
     throw new Error(`Invalid authentication configuration:\n${details}`);
   }
+
+  const nodeEnv = String(source.NODE_ENV || 'development').toLowerCase();
+  if (nodeEnv === 'production') {
+    if (parsed.data.COOKIE_SECURE !== 'true') {
+      throw new Error('Invalid authentication configuration: COOKIE_SECURE must be "true" when NODE_ENV=production.');
+    }
+    if (parsed.data.COOKIE_SAME_SITE !== 'none') {
+      logger?.warn?.(
+        `[auth] COOKIE_SAME_SITE is "${parsed.data.COOKIE_SAME_SITE}" in production. For cross-site Vercel-to-Render setups, configure COOKIE_SAME_SITE=none with COOKIE_SECURE=true.`,
+      );
+    }
+  }
+
   return Object.freeze(parsed.data);
 }
 

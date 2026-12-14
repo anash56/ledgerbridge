@@ -1,9 +1,9 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Navigate, useLocation, useNavigate } from 'react-router-dom'
 import { ArrowRight, Eye, EyeOff, LockKeyhole, Mail } from 'lucide-react'
 import Brand from '../../components/Brand'
 import { useAuth } from '../../context/AuthContext'
-import { getApiError } from '../../services/api'
+import { api, getApiError } from '../../services/api'
 
 export default function LoginPage() {
   const { login, status } = useAuth()
@@ -13,7 +13,16 @@ export default function LoginPage() {
   const [password, setPassword] = useState('')
   const [showPassword, setShowPassword] = useState(false)
   const [submitting, setSubmitting] = useState(false)
+  const [wakingUp, setWakingUp] = useState(false)
   const [error, setError] = useState('')
+  const wakeupTimerRef = useRef(null)
+
+  useEffect(() => {
+    api.get('/health', { timeout: 60000, _retryOnColdStart: true }).catch(() => {})
+    return () => {
+      if (wakeupTimerRef.current) window.clearTimeout(wakeupTimerRef.current)
+    }
+  }, [])
 
   if (status === 'authenticated') return <Navigate to="/dashboard" replace />
 
@@ -21,12 +30,18 @@ export default function LoginPage() {
     event.preventDefault()
     setError('')
     setSubmitting(true)
+    setWakingUp(false)
+    if (wakeupTimerRef.current) window.clearTimeout(wakeupTimerRef.current)
+    wakeupTimerRef.current = window.setTimeout(() => setWakingUp(true), 5000)
     try {
       await login({ email, password })
       navigate(location.state?.from?.pathname || '/dashboard', { replace: true })
     } catch (requestError) {
-      setError(requestError.response ? getApiError(requestError) : requestError.message || getApiError(requestError))
+      setError(getApiError(requestError))
     } finally {
+      window.clearTimeout(wakeupTimerRef.current)
+      wakeupTimerRef.current = null
+      setWakingUp(false)
       setSubmitting(false)
     }
   }
@@ -46,6 +61,7 @@ export default function LoginPage() {
         <div className="input-wrap"><LockKeyhole size={18} /><input id="password" type={showPassword ? 'text' : 'password'} autoComplete="current-password" placeholder="Enter your password" value={password} onChange={(event) => setPassword(event.target.value)} required maxLength={128} /><button className="icon-button password-toggle" type="button" onClick={() => setShowPassword((current) => !current)} aria-label={showPassword ? 'Hide password' : 'Show password'}>{showPassword ? <EyeOff size={18} /> : <Eye size={18} />}</button></div>
         {error && <div className="form-error" role="alert">{error}</div>}
         <button className="button button-primary login-submit" type="submit" disabled={submitting}>{submitting ? 'Signing in…' : 'Sign in'} <ArrowRight size={18} /></button>
+        {wakingUp && <p className="field-help" role="status">Waking up the server, this can take up to a minute on first load...</p>}
       </form>
       <p className="login-footer">Secure access to your organization workspace.</p>
     </section>

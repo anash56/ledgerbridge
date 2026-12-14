@@ -1,5 +1,6 @@
 const bcrypt = require('bcryptjs');
 const { HttpError } = require('../utils/http-error');
+const { createAuditMetadata } = require('./audit.service');
 
 function createOrganizationService({ prisma }) {
   function assertPlatformAdmin(actor) {
@@ -96,7 +97,15 @@ function createOrganizationService({ prisma }) {
             action: 'ORGANIZATION_CREATED',
             entityType: 'ORGANIZATION',
             entityId: organization.id,
-            metadata: { name: organization.name, slug, customerAdminId: admin.id, customerAdminEmail: admin.email },
+            metadata: createAuditMetadata({
+              after: {
+                name: organization.name,
+                slug,
+                status: organization.status,
+                customerAdminId: admin.id,
+                customerAdminEmail: admin.email,
+              },
+            }),
           },
         });
         return { ...organization, customerAdmin: admin, _count: { users: 1, orders: 0, invoices: 0, payments: 0 } };
@@ -124,7 +133,10 @@ function createOrganizationService({ prisma }) {
           action: 'ORGANIZATION_STATUS_UPDATED',
           entityType: 'ORGANIZATION',
           entityId: id,
-          metadata: { before: existing.status, after: status },
+          metadata: createAuditMetadata({
+            before: { status: existing.status },
+            after: { status },
+          }),
         },
       });
       return organization;
@@ -185,7 +197,10 @@ function createOrganizationService({ prisma }) {
             action: 'CUSTOMER_ADMIN_ASSIGNED',
             entityType: 'USER',
             entityId: admin.id,
-            metadata: { email: admin.email, replacedAdminIds: previousAdmins.map((item) => item.id) },
+            metadata: createAuditMetadata({
+              before: { replacedAdminIds: previousAdmins.map((item) => item.id) },
+              after: { id: admin.id, name: admin.name, email: admin.email, role: admin.role },
+            }),
           },
         });
         return admin;

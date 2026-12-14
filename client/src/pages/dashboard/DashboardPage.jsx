@@ -288,7 +288,7 @@ export default function DashboardPage() {
               </p>
             </div>
 
-            <Link to={isPlatformAdmin ? '/reports' : '/orders'}>
+            <Link to={isPlatformAdmin ? '/platform/orders' : '/orders'}>
               View all <ArrowRight size={15} />
             </Link>
           </div>
@@ -401,7 +401,7 @@ export default function DashboardPage() {
 
           <Link
             className="text-link"
-            to={isPlatformAdmin ? '/reports' : '/orders'}
+            to={isPlatformAdmin ? '/platform/orders' : '/orders'}
           >
             Explore orders <ArrowRight size={15} />
           </Link>

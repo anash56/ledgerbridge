@@ -25,36 +25,45 @@ async function seed() {
   }).parse(process.env);
   const prisma = getPrismaClient();
 
-  await prisma.$transaction(async (tx) => {
-    await Promise.all(
-      PERMISSIONS.map(([code, description]) =>
-        tx.permission.upsert({
+  // Hash outside the transaction so it does not use up the transaction time.
+  const passwordHash = await bcrypt.hash(seedConfig.SEED_ADMIN_PASSWORD, 12);
+  const adminEmail = seedConfig.SEED_ADMIN_EMAIL.toLowerCase();
+
+  await prisma.$transaction(
+    async (tx) => {
+      // Run sequentially: more reliable than Promise.all on a remote database.
+      for (const [code, description] of PERMISSIONS) {
+        await tx.permission.upsert({
           where: { code },
           update: { description },
           create: { code, description },
-        }),
-      ),
-    );
+        });
+      }
+      console.info(`Permissions seeded: ${PERMISSIONS.length}`);
 
-    const passwordHash = await bcrypt.hash(seedConfig.SEED_ADMIN_PASSWORD, 12);
-
-    await tx.user.upsert({
-      where: { email: seedConfig.SEED_ADMIN_EMAIL.toLowerCase() },
-      update: {
-        name: seedConfig.SEED_ADMIN_NAME,
-        role: 'PLATFORM_ADMIN',
-        status: 'ACTIVE',
-        organizationId: null,
-      },
-      create: {
-        name: seedConfig.SEED_ADMIN_NAME,
-        email: seedConfig.SEED_ADMIN_EMAIL.toLowerCase(),
-        passwordHash,
-        role: 'PLATFORM_ADMIN',
-        status: 'ACTIVE',
-      },
-    });
-  });
+      await tx.user.upsert({
+        where: { email: adminEmail },
+        update: {
+          name: seedConfig.SEED_ADMIN_NAME,
+          role: 'PLATFORM_ADMIN',
+          status: 'ACTIVE',
+          organizationId: null,
+        },
+        create: {
+          name: seedConfig.SEED_ADMIN_NAME,
+          email: adminEmail,
+          passwordHash,
+          role: 'PLATFORM_ADMIN',
+          status: 'ACTIVE',
+        },
+      });
+      console.info(`Platform Admin seeded: ${adminEmail}`);
+    },
+    {
+      maxWait: 20000, // time allowed to get a connection from Neon
+      timeout: 60000, // total time the transaction may run
+    },
+  );
 
   console.info(`Seed completed: ${PERMISSIONS.length} permissions and one Platform Admin are ready.`);
 }

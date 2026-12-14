@@ -1,5 +1,6 @@
 const bcrypt = require('bcryptjs');
 const { HttpError } = require('../utils/http-error');
+const { createAuditMetadata } = require('./audit.service');
 
 const ASSIGNABLE_PERMISSIONS = Object.freeze([
   'ORDER_CREATE', 'ORDER_VIEW', 'ORDER_APPROVE',
@@ -50,7 +51,7 @@ function createTeamService({ prisma }) {
         await tx.auditLog.create({ data: {
           organizationId: actor.organizationId, actorId: actor.id,
           action: 'TEAM_MEMBER_CREATED', entityType: 'USER', entityId: created.id,
-          metadata: { email: created.email, role: created.role },
+          metadata: createAuditMetadata({ after: { name: created.name, email: created.email, role: created.role, status: created.status } }),
         } });
         return publicMember(created);
       });
@@ -77,7 +78,11 @@ function createTeamService({ prisma }) {
       const changed = await tx.user.update({ where: { id: member.id }, data: input, include: { permissions: { include: { permission: true }, orderBy: { createdAt: 'asc' } } } });
       await tx.auditLog.create({ data: {
         organizationId: actor.organizationId, actorId: actor.id,
-        action: 'TEAM_MEMBER_UPDATED', entityType: 'USER', entityId: member.id, metadata: input,
+        action: 'TEAM_MEMBER_UPDATED', entityType: 'USER', entityId: member.id,
+        metadata: createAuditMetadata({
+          before: { name: member.name, status: member.status },
+          after: { name: changed.name, status: changed.status },
+        }),
       } });
       return publicMember(changed);
     });
@@ -98,7 +103,7 @@ function createTeamService({ prisma }) {
       await tx.auditLog.create({ data: {
         organizationId: actor.organizationId, actorId: actor.id,
         action: 'TEAM_PERMISSIONS_REPLACED', entityType: 'USER', entityId: member.id,
-        metadata: { before, after },
+        metadata: createAuditMetadata({ before, after }),
       } });
     });
     const updated = await prisma.user.findUnique({ where: { id: member.id }, include: { permissions: { include: { permission: true }, orderBy: { createdAt: 'asc' } } } });

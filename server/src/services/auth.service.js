@@ -60,8 +60,11 @@ function createAuthService({ prisma, tokenService = createTokenService(), clock 
       throw new HttpError(403, 'User is not assigned to an organization.', 'ORGANIZATION_REQUIRED');
     }
 
-    await prisma.user.update({ where: { id: user.id }, data: { lastLoginAt: clock() } });
-    return issueSession(user, metadata);
+    const [, session] = await Promise.all([
+      prisma.user.update({ where: { id: user.id }, data: { lastLoginAt: clock() } }),
+      issueSession(user, metadata),
+    ]);
+    return session;
   }
 
   async function authenticateAccessToken(token) {

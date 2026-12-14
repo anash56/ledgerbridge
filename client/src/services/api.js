@@ -9,6 +9,34 @@ export const api = axios.create({
   timeout: 15000,
 })
 
+export function isColdStartError(error) {
+  if (!error) return false
+  if (error.code === 'ECONNABORTED' || error.code === 'ERR_NETWORK') return true
+  if (typeof error.message === 'string' && error.message.toLowerCase().includes('timeout')) return true
+  if (!error.response) return true
+  return [502, 503, 504].includes(error.response.status)
+}
+
+function isRetryableWakeupRequest(request) {
+  if (!request || request._retryOnColdStart !== true || request._coldStartRetried) return false
+  const method = String(request.method || 'get').toLowerCase()
+  const url = String(request.url || '')
+  return (method === 'get' && url.includes('/health')) || (method === 'post' && url.includes('/auth/login'))
+}
+
+api.interceptors.response.use(
+  (response) => response,
+  async (error) => {
+    const request = error.config
+    if (isRetryableWakeupRequest(request) && isColdStartError(error)) {
+      request._coldStartRetried = true
+      await new Promise((resolve) => setTimeout(resolve, 1000))
+      return api(request)
+    }
+    return Promise.reject(error)
+  },
+)
+
 let refreshPromise = null
 api.interceptors.response.use(
   (response) => response,
@@ -34,6 +62,6 @@ api.interceptors.response.use(
 export function getApiError(error) {
   return error.response?.data?.error?.message
     || error.response?.data?.message
-    || (error.code === 'ECONNABORTED' ? 'The request timed out. Please try again.' : null)
+    || (isColdStartError(error) ? 'The server is waking up or timed out. Please wait a moment and try again.' : null)
     || 'Unable to reach LedgerBridge. Check your connection and try again.'
 }

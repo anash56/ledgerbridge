@@ -25,6 +25,8 @@ const { createNotificationService } = require('./services/notification.service')
 const { createNotificationRouter } = require('./routes/notification.routes');
 const { createAuditService } = require('./services/audit.service');
 const { createAuditRouter } = require('./routes/audit.routes');
+const { createPlatformService } = require('./services/platform.service');
+const { createPlatformRouter } = require('./routes/platform.routes');
 const { createWhatsAppWebhookRouter } = require('./routes/whatsapp-webhook.routes');
 const { errorHandler } = require('./middlewares/error-handler');
 
@@ -67,13 +69,24 @@ function createApp({ prisma = getPrismaClient(), authConfig = loadAuthConfig(), 
   const reportingService = createReportingService({ prisma });
   const organizationService = createOrganizationService({ prisma });
   const auditService = createAuditService({ prisma });
+  const platformService = createPlatformService({ prisma });
 
   app.disable('x-powered-by');
   app.use(cors({ origin: authConfig.FRONTEND_ORIGIN, credentials: true }));
   app.use(express.json({ limit: '20kb', verify: (req, _res, buffer) => { req.rawBody = Buffer.from(buffer); } }));
   app.use(cookieParser());
 
-  app.get('/api/health', (_req, res) => res.status(200).json({ success: true, data: { status: 'ok' } }));
+  app.get('/api/health', async (_req, res) => {
+    try {
+      if (typeof prisma.$queryRaw === 'function') {
+        await prisma.$queryRaw`SELECT 1`;
+      }
+      return res.status(200).json({ success: true, data: { status: 'ok', db: 'ok' } });
+    } catch (error) {
+      console.error('Health check database query failed:', error);
+      return res.status(503).json({ success: false, data: { status: 'degraded', db: 'unavailable' } });
+    }
+  });
   app.use('/api/webhooks/whatsapp', createWhatsAppWebhookRouter({ notificationService, config: process.env }));
   app.use('/api/auth', createAuthRouter({ authService, authConfig }));
   app.use('/api/team', createTeamRouter({ authService, teamService }));
@@ -82,10 +95,14 @@ function createApp({ prisma = getPrismaClient(), authConfig = loadAuthConfig(), 
   app.use('/api/payments', createPaymentRouter({ authService, paymentService }));
   app.use('/api/reports', createReportingRouter({ authService, reportingService }));
   app.use('/api/organizations', createOrganizationRouter({ authService, organizationService }));
+  app.use('/api/platform', createPlatformRouter({ authService, platformService }));
   app.use('/api/notifications', createNotificationRouter({ authService, notificationService }));
   app.use('/api/audit-logs', createAuditRouter({ authService, auditService }));
   app.use((_req, res) => res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Resource not found.' } }));
   app.use(errorHandler);
+
+  app.locals.notificationService = notificationService;
+  app.locals.startNotificationWorker = (options) => notificationService.startWorker(options);
 
   return app;
 }

@@ -7,11 +7,16 @@ const dashboardQuerySchema = z.object({
 }).strict().refine((value) => !value.from || !value.to || value.from <= value.to, { message: '`from` must be earlier than or equal to `to`.', path: ['from'] });
 
 const searchQuerySchema = dashboardQuerySchema.extend({
+  userId: z.string().uuid().optional(),
   q: z.string().trim().max(120).optional(),
   status: z.enum(['PENDING', 'APPROVED', 'REJECTED', 'INVOICED', 'CANCELLED']).optional(),
   invoiceStatus: z.enum(['DRAFT', 'APPROVED', 'VOID']).optional(),
   mode: z.enum(['UPI', 'NEFT', 'CHEQUE', 'CASH']).optional(),
   limit: z.coerce.number().int().min(1).max(5000).default(100),
+}).strict();
+
+const usersQuerySchema = z.object({
+  organizationId: z.string().uuid().optional(),
 }).strict();
 
 function createReportingController({ reportingService }) {
@@ -50,7 +55,15 @@ function createReportingController({ reportingService }) {
     } catch (error) { return next(error); }
   }
 
-  return { dashboard, analytics, search, exportCsv };
+  async function users(req, res, next) {
+    try {
+      const filters = usersQuerySchema.parse(req.query);
+      const data = await reportingService.listOrganizationUsers(req.user, filters);
+      return res.status(200).json({ success: true, data });
+    } catch (error) { return next(error); }
+  }
+
+  return { dashboard, analytics, search, exportCsv, users };
 }
 
 module.exports = { createReportingController };
